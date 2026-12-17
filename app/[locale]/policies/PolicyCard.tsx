@@ -59,6 +59,39 @@ function isValidStellarAddress(address: string): boolean {
   return /^[GC][A-Z2-7]{55}$/.test(address);
 }
 
+function getExplorerBase(network?: string): string {
+  return STELLAR_EXPLORER_BASE[network ?? 'testnet'] ?? STELLAR_EXPLORER_BASE.testnet;
+}
+
+interface ExplorerLinkProps {
+  txHash?: string;
+  network?: string;
+  className?: string;
+}
+
+/**
+ * Deep-link to a Stellar transaction on stellar.expert.
+ * Renders nothing when no transaction hash is available.
+ */
+export function ExplorerLink({ txHash, network = 'testnet', className }: ExplorerLinkProps) {
+  if (!txHash) return null;
+  const explorerUrl = `${getExplorerBase(network)}/tx/${txHash}`;
+  return (
+    <a
+      href={explorerUrl}
+      target="_blank"
+      rel="noopener noreferrer"
+      className={
+        className ??
+        'inline-flex items-center gap-1 text-xs font-medium text-blue-600 hover:text-blue-800 hover:underline'
+      }
+    >
+      View on Stellar Explorer
+      <ExternalLink aria-hidden="true" className="h-3 w-3" />
+    </a>
+  );
+}
+
 interface WalletAddressProps {
   address: string;
   network?: string;
@@ -86,7 +119,7 @@ export function WalletAddress({
     }
   };
 
-  const explorerBase = STELLAR_EXPLORER_BASE[network] ?? STELLAR_EXPLORER_BASE.testnet;
+  const explorerBase = getExplorerBase(network);
   const explorerUrl = `${explorerBase}/account/${address}`;
 
   if (!valid) {
@@ -96,6 +129,34 @@ export function WalletAddress({
       </span>
     );
   }
+
+  return (
+    <span className="inline-flex items-center gap-1 font-mono text-sm">
+      <span title={address}>{truncateAddress(address)}</span>
+      {showCopy && (
+        <button
+          type="button"
+          onClick={handleCopy}
+          aria-label={copied ? 'Address copied' : 'Copy address'}
+          className="text-muted-foreground hover:text-foreground"
+        >
+          {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+        </button>
+      )}
+      {showExplorer && (
+        <a
+          href={explorerUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label="View account on Stellar Explorer"
+          className="text-muted-foreground hover:text-foreground"
+        >
+          <ExternalLink className="h-3.5 w-3.5" />
+        </a>
+      )}
+    </span>
+  );
+}
 
 interface LedgerCountdownProps {
   targetLedger: number;
@@ -272,143 +333,4 @@ export function PolicyTableRow({ policy, decimals, locale }: PolicyTableRowProps
         <div className="font-medium">{policy.type}</div>
         <div className="text-xs text-gray-500">{policy.asset}</div>
       </td>
-      <td className="px-4 py-3">
-        <StatusBadge status={policy.status} />
-      </td>
-      <td className="px-4 py-3 text-sm text-gray-900">
-        {formatCoverage(policy.coverage, decimals, policy.currency, locale)}
-      </td>
-      <td className="px-4 py-3">
-        <ExpiryCountdown expiresAt={policy.expiresAt} />
-      </td>
-      <td className="px-4 py-3">
-        <OpenClaimIndicator hasOpenClaim={policy.hasOpenClaim} />
-      </td>
-      <td className="px-4 py-3 text-right">
-        <Link
-          href={`/policies/${policy.id}`}
-          className="text-sm font-medium text-blue-700 hover:underline"
-          aria-label={`View policy ${policy.type} for ${policy.asset}`}
-        >
-          View
-        </Link>
-      </td>
-    </tr>
-  );
-}
-
-/**
- * Skeleton placeholder matching the shape of a loaded PolicyCard.
- * Uses the same outer <li> dimensions/padding so swapping in real content
- * does not shift layout (CLS-safe). Shimmer is disabled for users who
- * prefer reduced motion.
- */
-export function PolicyCardSkeleton() {
-  return (
-    <li
-      aria-hidden="true"
-      className="rounded-lg border border-gray-200 bg-white p-4 shadow-sm md:hidden"
-    >
-      <div className="flex items-start justify-between gap-3">
-        <div className="space-y-1">
-          <div className="h-4 w-24 animate-pulse rounded bg-gray-200 motion-reduce:animate-none" />
-          <div className="h-3 w-12 animate-pulse rounded bg-gray-200 motion-reduce:animate-none" />
-        </div>
-        <div className="h-5 w-20 animate-pulse rounded-full bg-gray-200 motion-reduce:animate-none" />
-      </div>
-      <dl className="mt-3 grid grid-cols-2 gap-2 text-sm">
-        <div>
-          <dt className="text-xs text-gray-500">Coverage</dt>
-          <dd className="mt-1 h-4 w-28 animate-pulse rounded bg-gray-200 motion-reduce:animate-none" />
-        </div>
-        <div>
-          <dt className="text-xs text-gray-500">Expires</dt>
-          <dd className="mt-1 h-4 w-20 animate-pulse rounded bg-gray-200 motion-reduce:animate-none" />
-        </div>
-      </dl>
-      <div className="mt-3 flex items-center justify-between gap-2">
-        <div className="h-5 w-20 animate-pulse rounded-full bg-gray-200 motion-reduce:animate-none" />
-        <div className="h-4 w-20 animate-pulse rounded bg-gray-200 motion-reduce:animate-none" />
-      </div>
-    </li>
-  );
-}
-
-/**
- * Skeleton placeholder matching the shape of a loaded PolicyTableRow.
- */
-export function PolicyTableRowSkeleton() {
-  return (
-    <tr
-      aria-hidden="true"
-      className="hidden border-b border-gray-100 last:border-0 md:table-row"
-    >
-      <td className="px-4 py-3">
-        <div className="h-4 w-24 animate-pulse rounded bg-gray-200 motion-reduce:animate-none" />
-        <div className="mt-1 h-3 w-12 animate-pulse rounded bg-gray-200 motion-reduce:animate-none" />
-      </td>
-      <td className="px-4 py-3">
-        <div className="h-5 w-20 animate-pulse rounded-full bg-gray-200 motion-reduce:animate-none" />
-      </td>
-      <td className="px-4 py-3">
-        <div className="h-4 w-28 animate-pulse rounded bg-gray-200 motion-reduce:animate-none" />
-      </td>
-      <td className="px-4 py-3">
-        <div className="h-4 w-20 animate-pulse rounded bg-gray-200 motion-reduce:animate-none" />
-      </td>
-      <td className="px-4 py-3">
-        <div className="h-5 w-20 animate-pulse rounded-full bg-gray-200 motion-reduce:animate-none" />
-      </td>
-      <td className="px-4 py-3 text-right">
-        <div className="ml-auto h-4 w-12 animate-pulse rounded bg-gray-200 motion-reduce:animate-none" />
-      </td>
-    </tr>
-  );
-}
-
-/**
- * Empty state shown when the policies list returns zero results.
- * Includes a headline, one-sentence description, and a primary CTA.
- * The decorative illustration is aria-hidden and its subtle float
- * animation is disabled for users who prefer reduced motion.
- */
-export function PoliciesEmptyState() {
-  return (
-    <div className="flex flex-col items-center justify-center rounded-lg border border-dashed border-gray-300 bg-white px-6 py-12 text-center">
-      <svg
-        aria-hidden="true"
-        viewBox="0 0 120 120"
-        className="h-24 w-24 animate-[float_3s_ease-in-out_infinite] text-blue-500 motion-reduce:animate-none"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="2"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      >
-        <rect x="28" y="20" width="64" height="80" rx="6" />
-        <path d="M42 40h36M42 54h36M42 68h24" />
-        <circle cx="88" cy="88" r="16" className="fill-white" />
-        <path d="M88 80v16M80 88h16" />
-      </svg>
-      <h2 className="mt-4 text-lg font-semibold text-gray-900">No policies yet</h2>
-      <p className="mt-1 max-w-sm text-sm text-gray-600">
-        You have not purchased any coverage policies, so there is nothing to show here.
-      </p>
-      <Link
-        href="/policies/new"
-        className="mt-5 inline-flex items-center rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2"
-      >
-        Browse policies
-      </Link>
-    </div>
-  );
-}
-
-export {
-  StatusBadge,
-  OpenClaimIndicator,
-  ExpiryCountdown,
-  LedgerCountdown,
-  formatCoverage,
-  formatDate,
-};
+      <td className="p
