@@ -276,83 +276,117 @@ Every PR must pass all required checks before merge. The full list lives in `.gi
 
 - Keep PRs small and focused on a single issue.
 - Reference the issue number in the PR title and body.
-- A second engineer must review any change to contract ABI golden vectors, migrations, or security-sensitive code.
-- Do not merge with failing required checks.
+- A second engineer must review any change to contract ABI golden vectors, migrations, or security-sensitive cod
 
 ---
 
-## 8. Good first issues
+## 8. Partner API integration guide
 
-Issues labelled `good first issue` are scoped for new contributors. Comment on the issue to claim it before starting work.
+This section walks partners through integrating with the NiffyInsure REST and GraphQL APIs.
 
----
+### 8.1 Credentials and environment configuration
 
-## 9. Security rules
+1. Request partner credentials from the NiffyInsure team. You will receive a `client_id` and `client_secret`.
+2. Store credentials in environment variables — never commit them to source control:
 
-- Never commit secrets, tokens, or credentials. Use `.env` files (git-ignored) and the documented env reference.
-- Report vulnerabilities privately per `SECURITY.md` — do not open a public issue.
-- Run `gitleaks` locally before committing (see the launch readiness checklist below).
-- If a commit is blocked because a secret was detected, remove the secret from the staged changes (or rotate it if it was already pushed) and commit again. Do not bypass the hook with `--no-verify`.
+```bash
+export NIFFY_API_URL="https://api.niffyinsure.example"
+export NIFFY_CLIENT_ID="your-client-id"
+export NIFFY_CLIENT_SECRET="your-client-secret"
+```
 
----
+3. Exchange your credentials for a short-lived bearer token:
 
-## 10. On-call operations
+```bash
+curl -X POST "$NIFFY_API_URL/auth/token" \
+  -H "Content-Type: application/json" \
+  -d '{"client_id":"'"$NIFFY_CLIENT_ID"'","client_secret":"'"$NIFFY_CLIENT_SECRET"'"}'
+```
 
-Operational runbooks live in `docs/ops/`. Start with the disaster recovery runbook at [`docs/ops/disaster-recovery-runbook.md`](docs/ops/disaster-recovery-runbook.md).
+Response:
 
----
+```json
+{
+  "access_token": "eyJhbGciOi...",
+  "token_type": "Bearer",
+  "expires_in": 3600
+}
+```
 
-## 11. Dependency update policy
+Send the token on every request as `Authorization: Bearer <access_token>`. Refresh it before `expires_in` elapses.
 
-Dependency triage and update cadence are documented in [`docs/dependency-update-process.md`](docs/dependency-update-process.md). SDK upgrades follow [`docs/sdk-upgrade-checklist.md`](docs/sdk-upgrade-checklist.md).
+### 8.2 REST API integration
 
----
+1. **Discover endpoints.** The OpenAPI spec is served at `$NIFFY_API_URL/api` (Swagger UI) and `$NIFFY_API_URL/openapi.json`.
+2. **Create a policy.** Example request:
 
-## 12. Mainnet launch readiness checklist
+```bash
+curl -X POST "$NIFFY_API_URL/policies" \
+  -H "Authorization: Bearer $ACCESS_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"holder":"GABC...","coverage":"standard","premium":"100"}'
+```
 
-Umbrella tracking checklist for all mainnet launch readiness items. **All items must be resolved before deploying with `STELLAR_NETWORK=mainnet`.**
+Example response (`201 Created`):
 
-- **Priority:** Critical
-- **Layer:** All (Contract, Backend, Frontend, Ops)
+```json
+{
+  "id": "pol_123",
+  "holder": "GABC...",
+  "coverage": "standard",
+  "premium": "100",
+  "status": "active",
+  "createdAt": "2024-01-01T00:00:00.000Z"
+}
+```
 
-Each item lists its status, an owner placeholder to be filled in when assigned, and the acceptance criteria that must be met to check it off. Update the status column in the PR that resolves the item.
+3. **Fetch a policy.** `GET $NIFFY_API_URL/policies/pol_123` returns the same shape.
+4. **List policies.** `GET $NIFFY_API_URL/policies?limit=20&cursor=...` returns `{ "items": [...], "nextCursor": "..." }`.
 
-### Contract
+### 8.3 GraphQL API integration
 
-| Item | Status | Owner | Acceptance criteria |
-|---|---|---|---|
-| Multi-sig admin for treasury sweeps | ☐ Not started | _TBD_ | Treasury sweep operations require M-of-N admin signatures; single-key sweep path removed or gated; covered by contract tests. |
-| Event replay protection (nonce enforcement) | ☐ Not started | _TBD_ | Every state-mutating entry point enforces a monotonic nonce; replayed events are rejected; tests cover replay attempts. |
-| Oracle sign-then-verify pipeline | ☐ Not started | _TBD_ | Oracle payloads are signed off-chain and verified on-chain before use; invalid signatures rejected; tests cover tampered payloads. |
-| Admin rotation co-signer enforcement | ☐ Not started | _TBD_ | Admin rotation requires the configured co-signer(s); unauthorized rotations rejected; tests cover the enforcement path. |
+1. **Endpoint.** Send `POST` requests to `$NIFFY_API_URL/graphql` with `Content-Type: application/json` and the same `Authorization` header.
+2. **Query example:**
 
-### Backend
+```bash
+curl -X POST "$NIFFY_API_URL/graphql" \
+  -H "Authorization: Bearer $ACCESS_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"query":"query { policy(id: \"pol_123\") { id holder status } }"}'
+```
 
-| Item | Status | Owner | Acceptance criteria |
-|---|---|---|---|
-| Multi-tenant query isolation audit | ☐ Not started | _TBD_ | Audit confirms every tenant-scoped query filters by tenant; findings documented; any gaps fixed with tests. |
-| Chain module network passphrase validation | ☐ Not started | _TBD_ | Chain module validates the configured network passphrase against `STELLAR_NETWORK`; mismatches fail fast at startup; tests cover mismatch. |
-| Per-wallet rate limits for claim filing | ☐ Not started | _TBD_ | Claim filing is rate-limited per wallet; limits enforced and configurable; tests cover limit exceeded. |
-| Webhook SSRF periodic re-validation | ☐ Not started | _TBD_ | Webhook URLs are re-validated on a schedule against SSRF rules; unsafe URLs disabled; tests cover re-validation. |
-| GDPR right-to-erasure implementation | ☐ Not started | _TBD_ | Erasure requests remove or anonymize personal data per policy; audit trail retained; tests cover the erasure flow. |
-| JWT secret rotation schedule | ☐ Not started | _TBD_ | Documented rotation schedule and procedure; rotation supported without invalidating active sessions beyond policy; runbook updated. |
+Response:
 
-### Frontend
+```json
+{
+  "data": {
+    "policy": { "id": "pol_123", "holder": "GABC...", "status": "active" }
+  }
+}
+```
 
-| Item | Status | Owner | Acceptance criteria |
-|---|---|---|---|
-| Cookie consent gate for analytics | ☐ Not started | _TBD_ | Analytics scripts load only after consent; consent state persisted; tests cover gated loading. |
-| Performance budget CI gate | ☐ Not started | _TBD_ | CI fails when performance budgets are exceeded; budgets documented; gate wired into required checks. |
-| Claim filing accessibility audit | ☐ Not started | _TBD_ | Claim filing flow passes accessibility audit (keyboard, screen reader, contrast); findings fixed; audit documented. |
-| CSP allowlist audit and tighten | ☐ Not started | _TBD_ | CSP allowlist reviewed and tightened to required origins only; violations monitored; change documented. |
+3. **Mutation example:**
 
-### Ops
+```graphql
+mutation CreatePolicy($input: CreatePolicyInput!) {
+  createPolicy(input: $input) { id status }
+}
+```
 
-| Item | Status | Owner | Acceptance criteria |
-|---|---|---|---|
-| Contract E2E smoke tests on testnet | ☐ Not started | _TBD_ | Smoke tests exercise critical contract flows on testnet; run on schedule and before release; results documented. |
-| gitleaks pre-commit hook installed | ☐ Not started | _TBD_ | `gitleaks` pre-commit hook installed and documented; contributors can enable it; verified to block secrets. |
-| IPFS gateway allowlist enforcement | ☐ Not started | _TBD_ | Only allowlisted IPFS gateways are used; enforcement tested; configuration documented. |
-| Cargo audit exceptions reviewed | ☐ Not started | _TBD_ | All `cargo audit` exceptions reviewed and justified; stale exceptions removed; review documented. |
-| DR drill completed and documented | ☐ Not started | _TBD_ | Disaster recovery drill executed; results and gaps documented in `docs/ops/disaster-recovery-runbook.md`. |
-| Contract upgrade rollback procedure documented | ☐ Not started | _TBD_ | Rollback procedure for contract upgrades documented and reviewed; steps verified in a drill. |
+Pass variables in the request body under `"variables"`.
+
+### 8.4 Error handling
+
+- **REST:** Non-2xx responses return `{ "statusCode": 400, "message": "...", "error": "Bad Request" }`. Retry `429` and `5xx` responses with exponential backoff; do not retry `4xx` validation errors.
+- **GraphQL:** Errors are returned in the top-level `errors` array alongside `data`:
+
+```json
+{
+  "data": null,
+  "errors": [{ "message": "Policy not found", "extensions": { "code": "NOT_FOUND" } }]
+}
+```
+
+- **Auth failures (`401`):** Refresh the bearer token and retry once. If it still fails, re-check your credentials.
+- **Rate limits (`429`):** Respect the `Retry-After` header before retrying.
+- Log the request ID from response headers when contacting support.
