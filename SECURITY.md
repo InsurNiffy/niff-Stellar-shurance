@@ -52,6 +52,130 @@ See `contracts/niffyinsure/tests/admin_rotation.rs` for penetration test
 scenarios covering missing/duplicate co-signer rejection and successful
 co-signed acceptance.
 
+## Production Incident Response Runbook
+
+Step-by-step response procedures for the top 10 most likely production
+incidents. Each procedure lists detection signals, immediate containment,
+remediation, and verification. Keep this runbook current as the system
+evolves; when a new incident class is discovered, add it here.
+
+General first steps for any incident:
+
+1. Acknowledge the alert and open an incident channel.
+2. Assign an incident commander and a scribe.
+3. Capture the current state (logs, metrics, recent deploys) before changing
+   anything.
+4. Follow the specific procedure below, then verify recovery and write a
+   post-incident review.
+
+### 1. Contract initialization replay / re-initialization attempt
+
+- **Detection:** `InitError::AlreadyInitialized` errors in contract logs;
+  unexpected admin or token address changes.
+- **Containment:** Confirm the deployed contract's `DataKey::Admin` is intact;
+  pause any dependent backend jobs that submit init transactions.
+- **Remediation:** No state change is possible once initialized — the guard
+  reverts before any write. Identify the caller and block the source.
+- **Verification:** Confirm admin and token addresses match the deployment
+  record; confirm no partial writes occurred.
+
+### 2. Unauthorized admin rotation attempt
+
+- **Detection:** `AdminError::InvalidCoSigner` reverts; unexpected
+  `accept_admin` calls; alerts on admin address change.
+- **Containment:** Freeze admin operations; rotate the compromised key if
+  compromise is suspected.
+- **Remediation:** Reject the pending rotation; re-initiate a properly
+  co-signed rotation from a trusted key.
+- **Verification:** Confirm the current admin address is the expected one and
+  that the co-signer requirement is enforced.
+
+### 3. Compromised admin or treasury key
+
+- **Detection:** Unexpected treasury sweeps, admin changes, or signing activity
+  from an unknown location.
+- **Containment:** Immediately initiate admin rotation with a co-signer; pause
+  treasury sweeps.
+- **Remediation:** Rotate all keys that may have been exposed; audit recent
+  state changes for unauthorized mutations.
+- **Verification:** Confirm new keys are active, old keys are revoked, and no
+  unauthorized sweeps succeeded.
+
+### 4. Oracle submission failure or tampered payloads
+
+- **Detection:** Oracle signature verification failures; stale or missing
+  oracle data; claim processing stalls.
+- **Containment:** Disable automated claim processing that depends on oracle
+  data; alert the oracle operator.
+- **Remediation:** Reject tampered payloads (sign-then-verify reverts invalid
+  signatures); re-submit valid signed data from the trusted oracle.
+- **Verification:** Confirm oracle data is fresh and signatures verify; resume
+  claim processing.
+
+### 5. Backend chain module network mismatch
+
+- **Detection:** Startup failure or chain calls failing with passphrase
+  mismatch against `STELLAR_NETWORK`.
+- **Containment:** Stop the affected backend instance; do not retry against the
+  wrong network.
+- **Remediation:** Correct `STELLAR_NETWORK` and the chain module passphrase
+  configuration; redeploy.
+- **Verification:** Confirm the instance starts cleanly and chain calls target
+  the intended network.
+
+### 6. Cross-tenant data exposure
+
+- **Detection:** Alerts on cross-tenant query access; reports of data visible
+  to the wrong tenant.
+- **Containment:** Disable the affected endpoint or feature flag; preserve
+  logs for investigation.
+- **Remediation:** Identify the unscoped query, patch tenant scoping, and
+  deploy; notify affected tenants per policy.
+- **Verification:** Confirm all queries are tenant-scoped and cross-tenant
+  access attempts are denied.
+
+### 7. Claim filing abuse / rate-limit exhaustion
+
+- **Detection:** Spikes in claim filing from a single wallet; rate-limit errors
+  or degraded service.
+- **Containment:** Confirm per-wallet rate limits are active; block abusive
+  wallets if needed.
+- **Remediation:** Tune limits if legitimate traffic is affected; investigate
+  abuse patterns.
+- **Verification:** Confirm limits reset correctly and legitimate claim filing
+  succeeds.
+
+### 8. Webhook SSRF or disallowed target
+
+- **Detection:** Webhook delivery failures; alerts on non-allowlisted targets;
+  SSRF re-validation disabling a webhook.
+- **Containment:** Disable the offending webhook; review recent deliveries.
+- **Remediation:** Remove or correct the webhook URL; confirm it is on the
+  SSRF allowlist.
+- **Verification:** Confirm re-validation passes and deliveries succeed to an
+  allowlisted target.
+
+### 9. JWT secret compromise or rotation failure
+
+- **Detection:** Unexpected token validation failures; suspected secret leak;
+  rotation job failure.
+- **Containment:** Rotate the JWT secret immediately using the overlapping
+  validity window; revoke sessions if compromise is confirmed.
+- **Remediation:** Complete rotation, update all services, and confirm the old
+  secret is retired after the overlap window.
+- **Verification:** Confirm new tokens validate, old tokens expire as expected,
+  and no service still uses the retired secret.
+
+### 10. Data loss / disaster recovery event
+
+- **Detection:** Storage corruption, accidental deletion, or region outage;
+  failed health checks.
+- **Containment:** Stop writes to the affected store; isolate the failure.
+- **Remediation:** Execute `docs/ops/disaster-recovery-runbook.md` to restore
+  from the latest verified backup.
+- **Verification:** Confirm data integrity, measure RTO/RPO, and document the
+  drill or recovery outcome.
+
 ## Mainnet Launch Readiness Checklist
 
 Tracking issue: #1718. **Priority: Critical. Layer: All.**
