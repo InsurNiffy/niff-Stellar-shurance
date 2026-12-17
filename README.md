@@ -16,3 +16,8 @@ Set the digest frequency to either `daily` or `weekly` to control how often low-
 ### Non-low-priority notifications
 
 Notifications that are not classified as low-priority continue to be delivered individually, preserving the existing notification behavior. Only low-priority updates are batched into digests.
+
+## Handsoff notes
+
+<!-- handsoff-issue-2086 -->
+- #2086: feat: admin dashboard with KPI overview
