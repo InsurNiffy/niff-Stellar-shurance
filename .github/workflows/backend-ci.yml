@@ -40,6 +40,23 @@ jobs:
       - name: Validate CSP allowlist
         run: node scripts/check-csp-allowlist.mjs
 
+      - name: Run database migrations
+        timeout-minutes: 15
+        env:
+          MIGRATION_LOCK_TIMEOUT: '120s'
+        run: |
+          max_attempts=3
+          attempt=1
+          until npm run migrate --if-present; do
+            if [ "$attempt" -ge "$max_attempts" ]; then
+              echo "Migration failed after $attempt attempts"
+              exit 1
+            fi
+            echo "Migration attempt $attempt failed (possible lock timeout); retrying in $((attempt * 10))s..."
+            sleep $((attempt * 10))
+            attempt=$((attempt + 1))
+          done
+
       - name: Run tests
         run: npm test --if-present
 
