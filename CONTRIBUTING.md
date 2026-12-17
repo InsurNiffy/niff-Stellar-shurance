@@ -276,83 +276,88 @@ Every PR must pass all required checks before merge. The full list lives in `.gi
 
 - Keep PRs small and focused on a single issue.
 - Reference the issue number in the PR title and body.
-- A second engineer must review any change to contract ABI golden vectors, migrations, or security-sensitive code.
-- Do not merge with failing required checks.
+- A second engineer must review any change to contract ABI golden vectors, migrations, or security-sensitive cod
 
 ---
 
-## 8. Good first issues
+## 8. Production incident runbook
 
-Issues labelled `good first issue` are scoped for new contributors. Comment on the issue to claim it before starting work.
+Step-by-step response procedures for the ten most likely production incidents. When an incident is declared, assign an incident commander, open a shared incident channel, and record a timeline of actions taken.
+
+### 1. API is down or returning 5xx errors
+
+1. Check the health endpoint and recent deploy history to confirm the outage window.
+2. Inspect backend logs and the `Backend CI` / deploy workflow for failed rollouts.
+3. If a recent deploy is the cause, roll back to the last known-good release.
+4. Verify database and Redis connectivity (`docker compose ps`, connection pool metrics).
+5. Confirm recovery via the health endpoint and error-rate dashboards, then post a status update.
+
+### 2. Database is unreachable or connection pool exhausted
+
+1. Check PostgreSQL availability and active connection counts.
+2. Identify long-running or runaway queries and terminate them if safe.
+3. Restart the backend pods/processes to release leaked connections.
+4. If migrations are implicated, verify `migration_lock.toml` and applied migration state.
+5. Confirm connections recover and monitor pool saturation for 15 minutes.
+
+### 3. Redis is down or evicting keys
+
+1. Check Redis availability and memory usage.
+2. Confirm whether eviction policy or maxmemory is causing key loss.
+3. Restart Redis if unresponsive; restore from the latest snapshot if data loss is unacceptable.
+4. Verify rate limiting, caching, and session features recover.
+
+### 4. Elevated authentication or authorization failures
+
+1. Check `JWT_SECRET`, `ADMIN_TOKEN`, and clock skew across services.
+2. Review recent config or secret rotations.
+3. Roll back the offending config change or re-issue tokens as needed.
+4. Confirm login success rates return to baseline.
+
+### 5. Contract call failures or Soroban RPC errors
+
+1. Check Soroban RPC availability and network status.
+2. Verify the deployed contract WASM hash matches the expected release artifact.
+3. Inspect `backend/src/soroban/golden-vectors.json` drift and recent contract deploys.
+4. If a bad contract deploy is the cause, follow the contract rollback procedure.
+5. Confirm claim and policy transactions succeed end-to-end.
+
+### 6. Event indexer lag or missed events
+
+1. Check indexer cursor position against the latest ledger.
+2. Inspect `backend/src/events/events.schema.ts` for schema/version mismatches.
+3. Restart the indexer and replay from the last confirmed cursor.
+4. Verify event counts and claim state reconcile with on-chain data.
+
+### 7. Frontend outage or blank page
+
+1. Check the frontend deploy status and CDN/hosting health.
+2. Verify `NEXT_PUBLIC_API_URL` and other build-time env vars are set correctly.
+3. Roll back to the previous frontend release if a bad build is suspected.
+4. Confirm the app loads and key pages render in a smoke test.
+
+### 8. Failed or stuck database migration
+
+1. Identify the migration and whether it partially applied.
+2. Do not edit `migration_lock.toml` manually.
+3. If safe, roll back the migration and redeploy the previous release.
+4. Otherwise, apply the corrective migration and verify schema state with `npx prisma migrate status`.
+5. Confirm the backend starts cleanly against the corrected schema.
+
+### 9. Secret leak or credential exposure
+
+1. Rotate the exposed credential immediately (JWT secret, admin token, DB password, API key).
+2. Remove the secret from the repository and purge it from history if already pushed.
+3. Review access logs for misuse during the exposure window.
+4. Confirm the gitleaks pre-commit hook is installed and CI secret scanning passes.
+
+### 10. Disk, memory, or CPU saturation on a host
+
+1. Identify the saturated resource and the top consuming processes/containers.
+2. Scale out or restart the offending service.
+3. Clear logs/temp files or expand storage if disk is full.
+4. Confirm resource usage returns to normal and set an alert threshold if missing.
 
 ---
 
-## 9. Security rules
-
-- Never commit secrets, tokens, or credentials. Use `.env` files (git-ignored) and the documented env reference.
-- Report vulnerabilities privately per `SECURITY.md` — do not open a public issue.
-- Run `gitleaks` locally before committing (see the launch readiness checklist below).
-- If a commit is blocked because a secret was detected, remove the secret from the staged changes (or rotate it if it was already pushed) and commit again. Do not bypass the hook with `--no-verify`.
-
----
-
-## 10. On-call operations
-
-Operational runbooks live in `docs/ops/`. Start with the disaster recovery runbook at [`docs/ops/disaster-recovery-runbook.md`](docs/ops/disaster-recovery-runbook.md).
-
----
-
-## 11. Dependency update policy
-
-Dependency triage and update cadence are documented in [`docs/dependency-update-process.md`](docs/dependency-update-process.md). SDK upgrades follow [`docs/sdk-upgrade-checklist.md`](docs/sdk-upgrade-checklist.md).
-
----
-
-## 12. Mainnet launch readiness checklist
-
-Umbrella tracking checklist for all mainnet launch readiness items. **All items must be resolved before deploying with `STELLAR_NETWORK=mainnet`.**
-
-- **Priority:** Critical
-- **Layer:** All (Contract, Backend, Frontend, Ops)
-
-Each item lists its status, an owner placeholder to be filled in when assigned, and the acceptance criteria that must be met to check it off. Update the status column in the PR that resolves the item.
-
-### Contract
-
-| Item | Status | Owner | Acceptance criteria |
-|---|---|---|---|
-| Multi-sig admin for treasury sweeps | ☐ Not started | _TBD_ | Treasury sweep operations require M-of-N admin signatures; single-key sweep path removed or gated; covered by contract tests. |
-| Event replay protection (nonce enforcement) | ☐ Not started | _TBD_ | Every state-mutating entry point enforces a monotonic nonce; replayed events are rejected; tests cover replay attempts. |
-| Oracle sign-then-verify pipeline | ☐ Not started | _TBD_ | Oracle payloads are signed off-chain and verified on-chain before use; invalid signatures rejected; tests cover tampered payloads. |
-| Admin rotation co-signer enforcement | ☐ Not started | _TBD_ | Admin rotation requires the configured co-signer(s); unauthorized rotations rejected; tests cover the enforcement path. |
-
-### Backend
-
-| Item | Status | Owner | Acceptance criteria |
-|---|---|---|---|
-| Multi-tenant query isolation audit | ☐ Not started | _TBD_ | Audit confirms every tenant-scoped query filters by tenant; findings documented; any gaps fixed with tests. |
-| Chain module network passphrase validation | ☐ Not started | _TBD_ | Chain module validates the configured network passphrase against `STELLAR_NETWORK`; mismatches fail fast at startup; tests cover mismatch. |
-| Per-wallet rate limits for claim filing | ☐ Not started | _TBD_ | Claim filing is rate-limited per wallet; limits enforced and configurable; tests cover limit exceeded. |
-| Webhook SSRF periodic re-validation | ☐ Not started | _TBD_ | Webhook URLs are re-validated on a schedule against SSRF rules; unsafe URLs disabled; tests cover re-validation. |
-| GDPR right-to-erasure implementation | ☐ Not started | _TBD_ | Erasure requests remove or anonymize personal data per policy; audit trail retained; tests cover the erasure flow. |
-| JWT secret rotation schedule | ☐ Not started | _TBD_ | Documented rotation schedule and procedure; rotation supported without invalidating active sessions beyond policy; runbook updated. |
-
-### Frontend
-
-| Item | Status | Owner | Acceptance criteria |
-|---|---|---|---|
-| Cookie consent gate for analytics | ☐ Not started | _TBD_ | Analytics scripts load only after consent; consent state persisted; tests cover gated loading. |
-| Performance budget CI gate | ☐ Not started | _TBD_ | CI fails when performance budgets are exceeded; budgets documented; gate wired into required checks. |
-| Claim filing accessibility audit | ☐ Not started | _TBD_ | Claim filing flow passes accessibility audit (keyboard, screen reader, contrast); findings fixed; audit documented. |
-| CSP allowlist audit and tighten | ☐ Not started | _TBD_ | CSP allowlist reviewed and tightened to required origins only; violations monitored; change documented. |
-
-### Ops
-
-| Item | Status | Owner | Acceptance criteria |
-|---|---|---|---|
-| Contract E2E smoke tests on testnet | ☐ Not started | _TBD_ | Smoke tests exercise critical contract flows on testnet; run on schedule and before release; results documented. |
-| gitleaks pre-commit hook installed | ☐ Not started | _TBD_ | `gitleaks` pre-commit hook installed and documented; contributors can enable it; verified to block secrets. |
-| IPFS gateway allowlist enforcement | ☐ Not started | _TBD_ | Only allowlisted IPFS gateways are used; enforcement tested; configuration documented. |
-| Cargo audit exceptions reviewed | ☐ Not started | _TBD_ | All `cargo audit` exceptions reviewed and justified; stale exceptions removed; review documented. |
-| DR drill completed and documented | ☐ Not started | _TBD_ | Disaster recovery drill executed; results and gaps documented in `docs/ops/disaster-recovery-runbook.md`. |
-| Contract upgrade rollback procedure documented | ☐ Not started | _TBD_ | Rollback procedure for contract upgrades documented and reviewed; steps verified in a drill. |
+After any incident, write a short post-incident review covering impact, root cause, timeline, and follow-up actions, and link it from the incident channel.

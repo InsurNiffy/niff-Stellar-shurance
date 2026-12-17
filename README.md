@@ -59,6 +59,70 @@ Tracking checklist for all items that must be resolved before deploying with
 `STELLAR_NETWORK=mainnet`. See [docs/launch-readiness-checklist.md](docs/launch-readiness-checklist.md)
 for status, owners, and acceptance criteria. **Priority: Critical — Layer: All.**
 
+## Production Incident Runbook
+
+Step-by-step response procedures for the top 10 most likely production incidents.
+
+### 1. Frontend outage / 5xx errors
+1. Check the hosting provider status page and recent deployments.
+2. Roll back to the last known-good deployment if the issue started after a release.
+3. Verify `npm run build` passes locally and inspect CI logs for the failed build.
+4. Confirm recovery via health checks and error-rate dashboards; post an incident note.
+
+### 2. Backend API unavailable
+1. Check process/container health and recent deploy or restart events.
+2. Inspect application logs for crash loops, OOM, or unhandled exceptions.
+3. Restart the service; if it recurs, roll back to the previous image.
+4. Verify `/health` and key endpoints respond before closing the incident.
+
+### 3. Database connectivity or performance degradation
+1. Check database status, connection pool saturation, and slow-query logs.
+2. Kill long-running or blocking queries; scale connections if exhausted.
+3. Fail over to the replica if the primary is unhealthy.
+4. Confirm latency and error rates return to baseline.
+
+### 4. Redis / SSE real-time updates failing
+1. Verify Redis connectivity and memory usage (`INFO memory`).
+2. Restart Redis or fail over to the replica if unhealthy.
+3. Confirm SSE clients reconnect and claim status updates resume.
+4. Check pub/sub channel subscriptions are active across instances.
+
+### 5. Stellar/Soroban RPC or network issues
+1. Check the Stellar network status and the configured RPC endpoint.
+2. Switch to a backup RPC provider via environment configuration if degraded.
+3. Verify contract reads/writes and transaction submission recover.
+4. Monitor for stuck or failed transactions and retry where safe.
+
+### 6. Keeper jobs not running (claim deadlines, payouts, expiry)
+1. Check keeper job logs and scheduler/cron status.
+2. Verify the keeper wallet has sufficient balance and correct network config.
+3. Restart the keeper process and confirm jobs process the backlog.
+4. Confirm no missed deadlines require manual intervention.
+
+### 7. Authentication / wallet connection failures
+1. Check wallet provider status and the configured network passphrase.
+2. Verify session/JWT signing keys and clock skew across instances.
+3. Inspect auth logs for failed signature verification or expired tokens.
+4. Confirm users can connect wallets and sign in again.
+
+### 8. Elevated error rate after a deployment
+1. Compare error rates and logs against the previous release.
+2. Identify the offending change and roll back immediately if impact is high.
+3. Reproduce locally or in staging and add a regression test.
+4. Re-deploy only after the fix passes all quality gates.
+
+### 9. Rate limiting / abuse or traffic spike
+1. Check traffic dashboards and rate-limit metrics for the source.
+2. Tighten rate limits or block abusive IPs at the edge.
+3. Scale horizontally if the spike is legitimate.
+4. Confirm legitimate traffic is served and abuse is mitigated.
+
+### 10. Secret leak or unauthorized access
+1. Rotate the affected credentials/secrets immediately.
+2. Revoke compromised tokens and sessions; audit access logs.
+3. Deploy updated configuration and verify old secrets no longer work.
+4. Document the incident, root cause, and follow-up actions.
+
 ## Handsoff notes
 
 <!-- handsoff-issue-1489 -->
