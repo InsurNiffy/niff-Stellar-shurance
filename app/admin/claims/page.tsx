@@ -30,6 +30,10 @@ const STATUS_STYLES: Record<ClaimStatus, string> = {
   frozen: 'bg-slate-200 text-slate-700',
 };
 
+const GRAFANA_DASHBOARD_URL =
+  process.env.NEXT_PUBLIC_GRAFANA_DASHBOARD_URL ??
+  'https://grafana.example.com/d/observability';
+
 export default function AdminClaimsPage() {
   const [claims, setClaims] = useState<DisputedClaim[]>([]);
   const [loading, setLoading] = useState(true);
@@ -162,6 +166,14 @@ export default function AdminClaimsPage() {
             >
               {exporting ? 'Starting export…' : 'Export CSV'}
             </button>
+            <a
+              href={GRAFANA_DASHBOARD_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="rounded-md border border-slate-300 px-3 py-1.5 text-sm hover:bg-slate-50"
+            >
+              Grafana Dashboard
+            </a>
           </div>
         </header>
 
@@ -231,13 +243,13 @@ export default function AdminClaimsPage() {
                       <td className="px-4 py-3 text-slate-500">
                         {new Date(claim.createdAt).toLocaleString()}
                       </td>
-                      <td className="px-4 py-3">
-                        <div className="flex justify-end gap-2">
+                      <td className="px-4 py-3 text-right">
+                        <div className="inline-flex gap-2">
                           <button
                             type="button"
                             disabled={busy || claim.status === 'resolved'}
                             onClick={() => void handleAction(claim, 'resolve')}
-                            className="rounded-md bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
+                            className="rounded-md border border-emerald-300 px-2.5 py-1 text-xs font-medium text-emerald-700 hover:bg-emerald-50 disabled:cursor-not-allowed disabled:opacity-50"
                           >
                             Resolve
                           </button>
@@ -245,7 +257,7 @@ export default function AdminClaimsPage() {
                             type="button"
                             disabled={busy || claim.status === 'frozen'}
                             onClick={() => void handleAction(claim, 'freeze')}
-                            className="rounded-md bg-slate-700 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
+                            className="rounded-md border border-slate-300 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
                           >
                             Freeze
                           </button>

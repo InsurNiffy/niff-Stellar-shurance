@@ -38,6 +38,8 @@ const AUDIT_LOG: AuditEntry[] = [
 const PAGE_SIZE = 5;
 const ACTIONS: AuditAction[] = ['governance', 'voter', 'claim', 'auth'];
 const ASYNC_EXPORT_THRESHOLD = 10000;
+const GRAFANA_DASHBOARD_URL =
+  process.env.NEXT_PUBLIC_GRAFANA_DASHBOARD_URL ?? 'https://grafana.example.com/d/observability';
 
 export default function AdminAuditPage() {
   const [actionFilter, setActionFilter] = useState<AuditAction | 'all'>('all');
@@ -134,14 +136,24 @@ export default function AdminAuditPage() {
             <h1 className="text-2xl font-semibold">Audit Log</h1>
             <p className="text-sm text-gray-500">Review administrative actions across the protocol.</p>
           </div>
-          <button
-            type="button"
-            className="rounded border px-3 py-2 text-sm disabled:opacity-50"
-            disabled={isExporting}
-            onClick={handleExport}
-          >
-            {isExporting ? 'Starting export…' : 'Export CSV'}
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <a
+              className="rounded border px-3 py-2 text-sm"
+              href={GRAFANA_DASHBOARD_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              Open Grafana dashboard
+            </a>
+            <button
+              type="button"
+              className="rounded border px-3 py-2 text-sm disabled:opacity-50"
+              disabled={isExporting}
+              onClick={handleExport}
+            >
+              {isExporting ? 'Starting export…' : 'Export CSV'}
+            </button>
+          </div>
         </header>
 
         {exportError && (
@@ -201,60 +213,3 @@ export default function AdminAuditPage() {
         </div>
 
         <div className="overflow-x-auto rounded border">
-          <table className="min-w-full text-sm">
-            <thead className="bg-gray-50 text-left">
-              <tr>
-                <th className="px-4 py-2 font-medium">Timestamp</th>
-                <th className="px-4 py-2 font-medium">Actor</th>
-                <th className="px-4 py-2 font-medium">Action</th>
-                <th className="px-4 py-2 font-medium">Detail</th>
-              </tr>
-            </thead>
-            <tbody>
-              {pageEntries.length === 0 ? (
-                <tr>
-                  <td className="px-4 py-6 text-center text-gray-500" colSpan={4}>
-                    No audit entries match the current filters.
-                  </td>
-                </tr>
-              ) : (
-                pageEntries.map((entry) => (
-                  <tr key={entry.id} className="border-t">
-                    <td className="px-4 py-2">{new Date(entry.timestamp).toLocaleString()}</td>
-                    <td className="px-4 py-2">{entry.actor}</td>
-                    <td className="px-4 py-2 capitalize">{entry.action}</td>
-                    <td className="px-4 py-2">{entry.detail}</td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
-
-        <div className="flex items-center justify-between text-sm">
-          <span className="text-gray-500">
-            {filtered.length} entr{filtered.length === 1 ? 'y' : 'ies'} · Page {currentPage} of {totalPages}
-          </span>
-          <div className="flex gap-2">
-            <button
-              type="button"
-              className="rounded border px-3 py-1 disabled:opacity-50"
-              disabled={currentPage <= 1}
-              onClick={() => setPage((p) => Math.max(1, p - 1))}
-            >
-              Previous
-            </button>
-            <button
-              type="button"
-              className="rounded border px-3 py-1 disabled:opacity-50"
-              disabled={currentPage >= totalPages}
-              onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-            >
-              Next
-            </button>
-          </div>
-        </div>
-      </div>
-    </AdminRoleGuard>
-  );
-}
