@@ -57,10 +57,10 @@ async function fetchClaims(
 }
 
 export function useClaims(filters: ClaimsFilters) {
-  const query = useInfiniteQuery({
+  const query = useInfiniteQuery<ClaimsPage, Error, ClaimsPage[], readonly unknown[], string | null>({
     queryKey: ['claims', filters],
     queryFn: ({ pageParam }) => fetchClaims(filters, pageParam),
-    initialPageParam: null as string | null,
+    initialPageParam: null,
     getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
   });
 
