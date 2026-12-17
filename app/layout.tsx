@@ -38,6 +38,46 @@ export default async function RootLayout({
             </QueryProvider>
           </ThemeProvider>
         </NextIntlClientProvider>
+        <script
+          dangerouslySetInnerHTML={{
+            __html: `
+              (function () {
+                if (typeof window === 'undefined' || !('serviceWorker' in navigator) || !('PushManager' in window)) return;
+                var isMobilePwa = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+                if (!isMobilePwa) return;
+                window.addEventListener('load', function () {
+                  navigator.serviceWorker.register('/sw.js').then(function (registration) {
+                    if (!('Notification' in window)) return;
+                    var requestPermission = function () {
+                      return Notification.requestPermission().then(function (permission) {
+                        if (permission !== 'granted') return;
+                        return registration.pushManager.getSubscription().then(function (existing) {
+                          if (existing) return existing;
+                          return registration.pushManager.subscribe({ userVisibleOnly: true });
+                        }).then(function (subscription) {
+                          if (!subscription) return;
+                          try {
+                            localStorage.setItem('handsoff.pushSubscription', JSON.stringify(subscription));
+                          } catch (e) {}
+                          return fetch('/api/push/subscribe', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify(subscription),
+                          }).catch(function () {});
+                        });
+                      });
+                    };
+                    if (Notification.permission === 'granted') {
+                      requestPermission();
+                    } else if (Notification.permission === 'default') {
+                      requestPermission();
+                    }
+                  }).catch(function () {});
+                });
+              })();
+            `,
+          }}
+        />
       </body>
     </html>
   );
