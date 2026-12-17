@@ -17,6 +17,13 @@ interface DisputedClaim {
 
 type ClaimAction = 'resolve' | 'freeze';
 
+interface ExportJob {
+  jobId: string;
+  status: 'queued' | 'processing' | 'completed' | 'failed';
+  downloadUrl?: string;
+  error?: string;
+}
+
 const STATUS_STYLES: Record<ClaimStatus, string> = {
   disputed: 'bg-amber-100 text-amber-800',
   resolved: 'bg-emerald-100 text-emerald-800',
@@ -29,6 +36,8 @@ export default function AdminClaimsPage() {
   const [error, setError] = useState<string | null>(null);
   const [pendingId, setPendingId] = useState<string | null>(null);
   const [filter, setFilter] = useState<'all' | ClaimStatus>('disputed');
+  const [exportJob, setExportJob] = useState<ExportJob | null>(null);
+  const [exporting, setExporting] = useState(false);
 
   const loadClaims = useCallback(async () => {
     setLoading(true);
@@ -69,6 +78,39 @@ export default function AdminClaimsPage() {
     },
     [],
   );
+
+  const handleExport = useCallback(async () => {
+    setExporting(true);
+    setError(null);
+    try {
+      const job = await api.post<ExportJob>('/admin/claims/export', {
+        filter,
+      });
+      setExportJob(job);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to start CSV export');
+    } finally {
+      setExporting(false);
+    }
+  }, [filter]);
+
+  useEffect(() => {
+    if (!exportJob || exportJob.status === 'completed' || exportJob.status === 'failed') {
+      return;
+    }
+    const timer = setInterval(async () => {
+      try {
+        const job = await api.get<ExportJob>(
+          `/admin/claims/export/${exportJob.jobId}`,
+        );
+        setExportJob(job);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Failed to check export status');
+        setExportJob((prev) => (prev ? { ...prev, status: 'failed' } : prev));
+      }
+    }, 2000);
+    return () => clearInterval(timer);
+  }, [exportJob]);
 
   const visibleClaims = useMemo(
     () =>
@@ -112,8 +154,36 @@ export default function AdminClaimsPage() {
             >
               Refresh
             </button>
+            <button
+              type="button"
+              disabled={exporting}
+              onClick={() => void handleExport()}
+              className="rounded-md border border-slate-300 px-3 py-1.5 text-sm hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {exporting ? 'Starting export…' : 'Export CSV'}
+            </button>
           </div>
         </header>
+
+        {exportJob && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-slate-200 bg-slate-50 px-4 py-3 text-sm">
+            <span>
+              Export job <span className="font-mono text-xs">{exportJob.jobId}</span>:{' '}
+              <span className="font-medium">{exportJob.status}</span>
+            </span>
+            {exportJob.status === 'completed' && exportJob.downloadUrl && (
+              <a
+                href={exportJob.downloadUrl}
+                className="rounded-md bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-700"
+              >
+                Download CSV
+              </a>
+            )}
+            {exportJob.status === 'failed' && exportJob.error && (
+              <span className="text-red-700">{exportJob.error}</span>
+            )}
+          </div>
+        )}
 
         {error && (
           <div

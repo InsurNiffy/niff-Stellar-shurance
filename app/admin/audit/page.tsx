@@ -13,6 +13,13 @@ interface AuditEntry {
   detail: string;
 }
 
+interface ExportJob {
+  jobId: string;
+  status: 'queued' | 'processing' | 'completed' | 'failed';
+  downloadUrl?: string;
+  error?: string;
+}
+
 const AUDIT_LOG: AuditEntry[] = [
   { id: 'a1', timestamp: '2024-06-01T10:12:00Z', actor: 'admin.alice', action: 'governance', detail: 'Updated quorum to 60%' },
   { id: 'a2', timestamp: '2024-06-01T10:45:00Z', actor: 'admin.bob', action: 'voter', detail: 'Added voter GABC...XYZ' },
@@ -30,11 +37,15 @@ const AUDIT_LOG: AuditEntry[] = [
 
 const PAGE_SIZE = 5;
 const ACTIONS: AuditAction[] = ['governance', 'voter', 'claim', 'auth'];
+const ASYNC_EXPORT_THRESHOLD = 10000;
 
 export default function AdminAuditPage() {
   const [actionFilter, setActionFilter] = useState<AuditAction | 'all'>('all');
   const [actorFilter, setActorFilter] = useState('');
   const [page, setPage] = useState(1);
+  const [exportJob, setExportJob] = useState<ExportJob | null>(null);
+  const [exportError, setExportError] = useState<string | null>(null);
+  const [isExporting, setIsExporting] = useState(false);
 
   const filtered = useMemo(() => {
     const actor = actorFilter.trim().toLowerCase();
@@ -59,13 +70,107 @@ export default function AdminAuditPage() {
     setPage(1);
   };
 
+  const handleExport = async () => {
+    setExportError(null);
+    setIsExporting(true);
+    try {
+      const response = await fetch('/api/admin/audit/export', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: actionFilter,
+          actor: actorFilter.trim(),
+          async: filtered.length > ASYNC_EXPORT_THRESHOLD,
+        }),
+      });
+      if (!response.ok) {
+        throw new Error(`Export request failed (${response.status})`);
+      }
+      const data = (await response.json()) as Partial<ExportJob>;
+      if (!data.jobId) {
+        throw new Error('Export job was not created');
+      }
+      setExportJob({
+        jobId: data.jobId,
+        status: data.status ?? 'queued',
+        downloadUrl: data.downloadUrl,
+      });
+    } catch (err) {
+      setExportError(err instanceof Error ? err.message : 'Failed to start export');
+    } finally {
+      setIsExporting(false);
+    }
+  };
+
+  const refreshExportStatus = async () => {
+    if (!exportJob) return;
+    setExportError(null);
+    try {
+      const response = await fetch(`/api/admin/audit/export/${encodeURIComponent(exportJob.jobId)}`);
+      if (!response.ok) {
+        throw new Error(`Status check failed (${response.status})`);
+      }
+      const data = (await response.json()) as Partial<ExportJob>;
+      setExportJob((prev) =>
+        prev
+          ? {
+              ...prev,
+              status: data.status ?? prev.status,
+              downloadUrl: data.downloadUrl ?? prev.downloadUrl,
+              error: data.error,
+            }
+          : prev,
+      );
+    } catch (err) {
+      setExportError(err instanceof Error ? err.message : 'Failed to check export status');
+    }
+  };
+
   return (
     <AdminRoleGuard>
       <div className="space-y-6 p-6">
-        <header>
-          <h1 className="text-2xl font-semibold">Audit Log</h1>
-          <p className="text-sm text-gray-500">Review administrative actions across the protocol.</p>
+        <header className="flex flex-wrap items-start justify-between gap-4">
+          <div>
+            <h1 className="text-2xl font-semibold">Audit Log</h1>
+            <p className="text-sm text-gray-500">Review administrative actions across the protocol.</p>
+          </div>
+          <button
+            type="button"
+            className="rounded border px-3 py-2 text-sm disabled:opacity-50"
+            disabled={isExporting}
+            onClick={handleExport}
+          >
+            {isExporting ? 'Starting export…' : 'Export CSV'}
+          </button>
         </header>
+
+        {exportError && (
+          <p className="rounded border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+            {exportError}
+          </p>
+        )}
+
+        {exportJob && (
+          <div className="flex flex-wrap items-center gap-3 rounded border bg-gray-50 px-3 py-2 text-sm">
+            <span>
+              Export job <code>{exportJob.jobId}</code> · status:{' '}
+              <span className="font-medium capitalize">{exportJob.status}</span>
+            </span>
+            {exportJob.status === 'completed' && exportJob.downloadUrl && (
+              <a className="rounded border px-3 py-1" href={exportJob.downloadUrl}>
+                Download CSV
+              </a>
+            )}
+            {(exportJob.status === 'queued' || exportJob.status === 'processing') && (
+              <button type="button" className="rounded border px-3 py-1" onClick={refreshExportStatus}>
+                Refresh status
+              </button>
+            )}
+            {exportJob.status === 'failed' && exportJob.error && (
+              <span className="text-red-700">{exportJob.error}</span>
+            )}
+          </div>
+        )}
 
         <div className="flex flex-wrap gap-4">
           <label className="flex flex-col text-sm">
