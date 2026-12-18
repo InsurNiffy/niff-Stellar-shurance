@@ -1,6 +1,6 @@
 'use client';
 
-import { useInfiniteQuery } from '@tanstack/react-query';
+import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useMemo } from 'react';
 
 export type ClaimStatus =
@@ -23,6 +23,14 @@ export interface Claim {
   votesAgainst: number;
   quorum: number;
   deadline: string;
+}
+
+export interface ClaimComment {
+  id: string;
+  claimId: string;
+  author: string;
+  body: string;
+  createdAt: string;
 }
 
 export interface ClaimsFilters {
@@ -73,4 +81,60 @@ export function useClaims(filters: ClaimsFilters) {
     ...query,
     claims,
   };
+}
+
+export function useClaimComments(claimId: string) {
+  return useInfiniteQuery({
+    queryKey: ['claim-comments', claimId],
+    queryFn: async ({ pageParam }): Promise<{ comments: ClaimComment[]; nextCursor: string | null }> => {
+      const params = new URLSearchParams();
+      params.set('limit', String(PAGE_SIZE));
+      if (pageParam) params.set('cursor', pageParam);
+      const res = await fetch(`/api/claims/${claimId}/comments?${params.toString()}`);
+      if (!res.ok) {
+        throw new Error(`Failed to load comments (${res.status})`);
+      }
+      return (await res.json()) as { comments: ClaimComment[]; nextCursor: string | null };
+    },
+    initialPageParam: null as string | null,
+    getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
+  });
+}
+
+export function useAddClaimComment(claimId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (body: string): Promise<ClaimComment> => {
+      const res = await fetch(`/api/claims/${claimId}/comments`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ body }),
+      });
+      if (!res.ok) {
+        throw new Error(`Failed to add comment (${res.status})`);
+      }
+      return (await res.json()) as ClaimComment;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['claim-comments', claimId] });
+    },
+  });
+}
+
+export function useAdjudicateClaim(claimId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (decision: 'approve' | 'deny'): Promise<Claim> => {
+      const res = await fetch(`/api/claims/${claimId}/${decision}`, {
+        method: 'POST',
+      });
+      if (!res.ok) {
+        throw new Error(`Failed to ${decision} claim (${res.status})`);
+      }
+      return (await res.json()) as Claim;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['claims'] });
+    },
+  });
 }

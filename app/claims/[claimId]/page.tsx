@@ -1,142 +1,228 @@
-"use client";
+'use client';
 
-import { useEffect, useMemo, useState } from "react";
-import Link from "next/link";
-import { notFound } from "next/navigation";
-import { useClaims } from "@/hooks/useClaims";
-import QuorumProgressBar from "@/components/claims/QuorumProgressBar";
-import EvidenceGallery from "@/components/claims/EvidenceGallery";
-import AppealButton from "@/components/claims/AppealButton";
-import type { ClaimStatus } from "@/types/claim";
+import { useCallback, useEffect, useState } from 'react';
+import { useParams } from 'next/navigation';
 
-const APPEAL_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+type ClaimStatus = 'pending' | 'approved' | 'denied';
 
-const STATUS_STEPS: ClaimStatus[] = [
-  "Open",
-  "Voting",
-  "Resolved",
-  "Rejected",
-];
-
-function isWithinAppealWindow(rejectedAt?: string | number): boolean {
-  if (!rejectedAt) return false;
-  const ts = typeof rejectedAt === "number" ? rejectedAt : Date.parse(rejectedAt);
-  if (Number.isNaN(ts)) return false;
-  return Date.now() - ts <= APPEAL_WINDOW_MS;
+interface ClaimComment {
+  id: string;
+  author: string;
+  body: string;
+  createdAt: string;
 }
 
-export default function ClaimDetailPage({
-  params,
-}: {
-  params: { claimId: string };
-}) {
-  const { claimId } = params;
-  const { claims, isLoading, error, refresh } = useClaims();
-  const [now, setNow] = useState(() => Date.now());
+interface Claim {
+  id: string;
+  claimantName: string;
+  policyNumber: string;
+  claimType: string;
+  amount: number;
+  incidentDate: string;
+  description: string;
+  status: ClaimStatus;
+  comments: ClaimComment[];
+}
 
-  const claim = useMemo(
-    () => claims?.find((c) => String(c.id) === claimId),
-    [claims, claimId],
+const STATUS_STYLES: Record<ClaimStatus, string> = {
+  pending: 'bg-yellow-100 text-yellow-800',
+  approved: 'bg-green-100 text-green-800',
+  denied: 'bg-red-100 text-red-800',
+};
+
+export default function ClaimAdjudicationPage() {
+  const params = useParams<{ claimId: string }>();
+  const claimId = params?.claimId;
+
+  const [claim, setClaim] = useState<Claim | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [comment, setComment] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    if (!claimId) return;
+    let cancelled = false;
+    setLoading(true);
+    fetch(`/api/claims/${claimId}`)
+      .then((res) => {
+        if (!res.ok) throw new Error('Failed to load claim');
+        return res.json();
+      })
+      .then((data: Claim) => {
+        if (!cancelled) setClaim(data);
+      })
+      .catch((err: Error) => {
+        if (!cancelled) setError(err.message);
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [claimId]);
+
+  const updateStatus = useCallback(
+    async (status: ClaimStatus) => {
+      if (!claimId) return;
+      setSubmitting(true);
+      setError(null);
+      try {
+        const res = await fetch(`/api/claims/${claimId}/status`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ status }),
+        });
+        if (!res.ok) throw new Error('Failed to update claim status');
+        const updated: Claim = await res.json();
+        setClaim(updated);
+      } catch (err) {
+        setError((err as Error).message);
+      } finally {
+        setSubmitting(false);
+      }
+    },
+    [claimId],
   );
 
-  // Poll for live tally updates while the claim is still being voted on.
-  useEffect(() => {
-    if (!claim || claim.status !== "Voting") return;
-    const interval = setInterval(() => {
-      refresh?.();
-      setNow(Date.now());
-    }, 5000);
-    return () => clearInterval(interval);
-  }, [claim, refresh]);
+  const submitComment = useCallback(
+    async (e: React.FormEvent) => {
+      e.preventDefault();
+      if (!claimId || !comment.trim()) return;
+      setSubmitting(true);
+      setError(null);
+      try {
+        const res = await fetch(`/api/claims/${claimId}/comments`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ body: comment.trim() }),
+        });
+        if (!res.ok) throw new Error('Failed to add comment');
+        const created: ClaimComment = await res.json();
+        setClaim((prev) =>
+          prev ? { ...prev, comments: [...prev.comments, created] } : prev,
+        );
+        setComment('');
+      } catch (err) {
+        setError((err as Error).message);
+      } finally {
+        setSubmitting(false);
+      }
+    },
+    [claimId, comment],
+  );
 
-  if (isLoading && !claim) {
-    return (
-      <div className="py-12 text-center text-muted-foreground">
-        Loading claim…
-      </div>
-    );
+  if (loading) {
+    return <div className="p-6 text-gray-500">Loading claim…</div>;
   }
 
   if (error && !claim) {
-    return (
-      <div className="py-12 text-center text-destructive">
-        Failed to load claim. Please try again.
-      </div>
-    );
+    return <div className="p-6 text-red-600">{error}</div>;
   }
 
   if (!claim) {
-    notFound();
+    return <div className="p-6 text-gray-500">Claim not found.</div>;
   }
 
-  const showAppeal =
-    claim.status === "Rejected" &&
-    claim.isClaimant &&
-    isWithinAppealWindow(claim.rejectedAt);
-
-  const currentStep = STATUS_STEPS.indexOf(claim.status);
-
   return (
-    <div className="space-y-8">
-      <div className="flex flex-wrap items-start justify-between gap-4">
+    <div className="mx-auto max-w-4xl p-6">
+      <header className="mb-6 flex items-center justify-between">
         <div>
-          <Link
-            href="/claims"
-            className="text-sm text-muted-foreground hover:text-foreground"
-          >
-            ← Back to claims
-          </Link>
-          <h1 className="mt-2 text-2xl font-semibold">
-            Claim #{claim.id}
-          </h1>
-          <p className="mt-1 text-sm text-muted-foreground">
-            Status: <span className="font-medium">{claim.status}</span>
+          <h1 className="text-2xl font-semibold">Claim {claim.id}</h1>
+          <p className="text-sm text-gray-500">
+            {claim.claimantName} · Policy {claim.policyNumber}
           </p>
         </div>
-        {showAppeal && <AppealButton claimId={claim.id} />}
-      </div>
+        <span
+          className={`rounded-full px-3 py-1 text-sm font-medium ${STATUS_STYLES[claim.status]}`}
+        >
+          {claim.status}
+        </span>
+      </header>
 
-      <section aria-labelledby="tally-heading" className="space-y-3">
-        <h2 id="tally-heading" className="text-lg font-medium">
-          Vote tally
-        </h2>
-        <QuorumProgressBar
-          votesFor={claim.votesFor}
-          votesAgainst={claim.votesAgainst}
-          quorum={claim.quorum}
-        />
+      {error && (
+        <div className="mb-4 rounded border border-red-200 bg-red-50 p-3 text-sm text-red-700">
+          {error}
+        </div>
+      )}
+
+      <section className="mb-6 rounded border border-gray-200 p-4">
+        <h2 className="mb-3 text-lg font-medium">Claim details</h2>
+        <dl className="grid grid-cols-2 gap-4 text-sm">
+          <div>
+            <dt className="text-gray-500">Claim type</dt>
+            <dd>{claim.claimType}</dd>
+          </div>
+          <div>
+            <dt className="text-gray-500">Amount</dt>
+            <dd>${claim.amount.toLocaleString()}</dd>
+          </div>
+          <div>
+            <dt className="text-gray-500">Incident date</dt>
+            <dd>{claim.incidentDate}</dd>
+          </div>
+          <div className="col-span-2">
+            <dt className="text-gray-500">Description</dt>
+            <dd>{claim.description}</dd>
+          </div>
+        </dl>
       </section>
 
-      <section aria-labelledby="evidence-heading" className="space-y-3">
-        <h2 id="evidence-heading" className="text-lg font-medium">
-          Evidence
-        </h2>
-        <EvidenceGallery evidence={claim.evidence ?? []} />
+      <section className="mb-6 rounded border border-gray-200 p-4">
+        <h2 className="mb-3 text-lg font-medium">Adjudication</h2>
+        <div className="flex gap-3">
+          <button
+            type="button"
+            disabled={submitting || claim.status === 'approved'}
+            onClick={() => updateStatus('approved')}
+            className="rounded bg-green-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
+          >
+            Approve
+          </button>
+          <button
+            type="button"
+            disabled={submitting || claim.status === 'denied'}
+            onClick={() => updateStatus('denied')}
+            className="rounded bg-red-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
+          >
+            Deny
+          </button>
+        </div>
       </section>
 
-      <section aria-labelledby="timeline-heading" className="space-y-3">
-        <h2 id="timeline-heading" className="text-lg font-medium">
-          Status timeline
-        </h2>
-        <ol className="flex flex-wrap gap-4">
-          {STATUS_STEPS.map((step, index) => {
-            const reached = currentStep >= index;
-            return (
-              <li
-                key={step}
-                className={
-                  "rounded-md border px-3 py-2 text-sm " +
-                  (reached
-                    ? "border-primary bg-primary/10 text-foreground"
-                    : "border-border text-muted-foreground")
-                }
-                aria-current={index === currentStep ? "step" : undefined}
-              >
-                {step}
-              </li>
-            );
-          })}
-        </ol>
+      <section className="rounded border border-gray-200 p-4">
+        <h2 className="mb-3 text-lg font-medium">Comments</h2>
+        <ul className="mb-4 space-y-3">
+          {claim.comments.length === 0 && (
+            <li className="text-sm text-gray-500">No comments yet.</li>
+          )}
+          {claim.comments.map((c) => (
+            <li key={c.id} className="rounded bg-gray-50 p-3 text-sm">
+              <div className="mb-1 flex justify-between text-xs text-gray-500">
+                <span>{c.author}</span>
+                <span>{new Date(c.createdAt).toLocaleString()}</span>
+              </div>
+              <p>{c.body}</p>
+            </li>
+          ))}
+        </ul>
+        <form onSubmit={submitComment} className="flex gap-2">
+          <textarea
+            value={comment}
+            onChange={(e) => setComment(e.target.value)}
+            placeholder="Add a comment…"
+            rows={2}
+            className="flex-1 rounded border border-gray-300 p-2 text-sm"
+          />
+          <button
+            type="submit"
+            disabled={submitting || !comment.trim()}
+            className="rounded bg-blue-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
+          >
+            Comment
+          </button>
+        </form>
       </section>
     </div>
   );

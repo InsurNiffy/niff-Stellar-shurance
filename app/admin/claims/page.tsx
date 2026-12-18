@@ -6,6 +6,13 @@ import { api } from '@/lib/api';
 
 type ClaimStatus = 'disputed' | 'resolved' | 'frozen';
 
+interface ClaimComment {
+  id: string;
+  author: string;
+  body: string;
+  createdAt: string;
+}
+
 interface DisputedClaim {
   id: string;
   claimant: string;
@@ -13,9 +20,10 @@ interface DisputedClaim {
   reason: string;
   status: ClaimStatus;
   createdAt: string;
+  comments?: ClaimComment[];
 }
 
-type ClaimAction = 'resolve' | 'freeze';
+type ClaimAction = 'resolve' | 'freeze' | 'approve' | 'deny';
 
 const STATUS_STYLES: Record<ClaimStatus, string> = {
   disputed: 'bg-amber-100 text-amber-800',
@@ -29,6 +37,9 @@ export default function AdminClaimsPage() {
   const [error, setError] = useState<string | null>(null);
   const [pendingId, setPendingId] = useState<string | null>(null);
   const [filter, setFilter] = useState<'all' | ClaimStatus>('disputed');
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [commentDraft, setCommentDraft] = useState('');
+  const [commentPending, setCommentPending] = useState(false);
 
   const loadClaims = useCallback(async () => {
     setLoading(true);
@@ -70,6 +81,36 @@ export default function AdminClaimsPage() {
     [],
   );
 
+  const handleComment = useCallback(
+    async (claim: DisputedClaim) => {
+      const body = commentDraft.trim();
+      if (!body) return;
+      setCommentPending(true);
+      setError(null);
+      try {
+        const created = await api.post<ClaimComment>(
+          `/admin/claims/${claim.id}/comments`,
+          { body },
+        );
+        setClaims((prev) =>
+          prev.map((item) =>
+            item.id === claim.id
+              ? { ...item, comments: [...(item.comments ?? []), created] }
+              : item,
+          ),
+        );
+        setCommentDraft('');
+      } catch (err) {
+        setError(
+          err instanceof Error ? err.message : 'Failed to add comment',
+        );
+      } finally {
+        setCommentPending(false);
+      }
+    },
+    [commentDraft],
+  );
+
   const visibleClaims = useMemo(
     () =>
       filter === 'all'
@@ -78,14 +119,19 @@ export default function AdminClaimsPage() {
     [claims, filter],
   );
 
+  const selectedClaim = useMemo(
+    () => claims.find((claim) => claim.id === selectedId) ?? null,
+    [claims, selectedId],
+  );
+
   return (
     <AdminRoleGuard>
       <div className="space-y-6 p-6">
         <header className="flex flex-wrap items-center justify-between gap-4">
           <div>
-            <h1 className="text-2xl font-semibold">Disputed Claims</h1>
+            <h1 className="text-2xl font-semibold">Claims Adjudicator</h1>
             <p className="text-sm text-slate-500">
-              Review disputed claims and resolve or freeze them.
+              Review claims with full context, comment, and approve or deny them.
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -144,8 +190,12 @@ export default function AdminClaimsPage() {
               <tbody className="divide-y divide-slate-100">
                 {visibleClaims.map((claim) => {
                   const busy = pendingId === claim.id;
+                  const isSelected = selectedId === claim.id;
                   return (
-                    <tr key={claim.id}>
+                    <tr
+                      key={claim.id}
+                      className={isSelected ? 'bg-slate-50' : undefined}
+                    >
                       <td className="px-4 py-3 font-mono text-xs">
                         {claim.claimant}
                       </td>
@@ -165,11 +215,28 @@ export default function AdminClaimsPage() {
                         <div className="flex justify-end gap-2">
                           <button
                             type="button"
+                            onClick={() =>
+                              setSelectedId(isSelected ? null : claim.id)
+                            }
+                            className="rounded-md border border-slate-300 px-3 py-1.5 text-xs font-medium hover:bg-slate-50"
+                          >
+                            {isSelected ? 'Close' : 'Review'}
+                          </button>
+                          <button
+                            type="button"
                             disabled={busy || claim.status === 'resolved'}
-                            onClick={() => void handleAction(claim, 'resolve')}
+                            onClick={() => void handleAction(claim, 'approve')}
                             className="rounded-md bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
                           >
-                            Resolve
+                            Approve
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy || claim.status === 'resolved'}
+                            onClick={() => void handleAction(claim, 'deny')}
+                            className="rounded-md bg-red-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-50"
+                          >
+                            Deny
                           </button>
                           <button
                             type="button"
@@ -187,6 +254,74 @@ export default function AdminClaimsPage() {
               </tbody>
             </table>
           </div>
+        )}
+
+        {selectedClaim && (
+          <section
+            aria-label="Claim review"
+            className="space-y-4 rounded-lg border border-slate-200 p-4"
+          >
+            <div className="flex flex-wrap items-start justify-between gap-4">
+              <div>
+                <h2 className="text-lg font-semibold">
+                  Claim {selectedClaim.id}
+                </h2>
+                <p className="text-sm text-slate-500">
+                  {selectedClaim.claimant} · {selectedClaim.amount} ·{' '}
+                  {new Date(selectedClaim.createdAt).toLocaleString()}
+                </p>
+              </div>
+              <span
+                className={`inline-flex rounded-full px-2 py-0.5 text-xs font-medium ${STATUS_STYLES[selectedClaim.status]}`}
+              >
+                {selectedClaim.status}
+              </span>
+            </div>
+
+            <div className="text-sm text-slate-700">
+              <p className="font-medium text-slate-500">Reason</p>
+              <p>{selectedClaim.reason}</p>
+            </div>
+
+            <div className="space-y-2">
+              <h3 className="text-sm font-medium text-slate-600">Comments</h3>
+              {(selectedClaim.comments ?? []).length === 0 ? (
+                <p className="text-sm text-slate-500">No comments yet.</p>
+              ) : (
+                <ul className="space-y-2">
+                  {(selectedClaim.comments ?? []).map((comment) => (
+                    <li
+                      key={comment.id}
+                      className="rounded-md bg-slate-50 px-3 py-2 text-sm"
+                    >
+                      <p className="text-xs text-slate-500">
+                        {comment.author} ·{' '}
+                        {new Date(comment.createdAt).toLocaleString()}
+                      </p>
+                      <p className="text-slate-700">{comment.body}</p>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <div className="flex gap-2">
+                <textarea
+                  value={commentDraft}
+                  onChange={(event) => setCommentDraft(event.target.value)}
+                  rows={2}
+                  placeholder="Add a comment…"
+                  className="flex-1 rounded-md border border-slate-300 px-3 py-2 text-sm"
+                />
+                <button
+                  type="button"
+                  disabled={commentPending || !commentDraft.trim()}
+                  onClick={() => void handleComment(selectedClaim)}
+                  className="self-end rounded-md bg-slate-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  Comment
+                </button>
+              </div>
+            </div>
+          </section>
         )}
       </div>
     </AdminRoleGuard>

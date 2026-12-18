@@ -53,3 +53,27 @@ export interface ClaimsQueryParams extends ClaimsFilters {
   cursor?: string;
   limit?: number;
 }
+
+export type AdjudicationDecision = "approve" | "deny";
+
+export interface ClaimComment {
+  id: string;
+  claimId: string;
+  author: string;
+  body: string;
+  createdAt: string;
+}
+
+export interface ClaimAdjudication {
+  claimId: string;
+  decision: AdjudicationDecision;
+  /** Optional note recorded alongside the decision. */
+  note?: string;
+  adjudicator: string;
+  decidedAt: string;
+}
+
+export interface ClaimDetail extends Claim {
+  comments: ClaimComment[];
+  adjudication?: ClaimAdjudication;
+}
