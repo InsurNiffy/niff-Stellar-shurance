@@ -505,3 +505,9 @@ Step-by-step response procedures for the top 10 likely production incidents.
 
 <!-- handsoff-issue-2118 -->
 - #2118: feat: IP allowlist for admin panel access
+
+<!-- handsoff-2066 -->
+- #2066: feat: IP allowlist for admin panel access
+
+<!-- handsoff-issue-2067 -->
+- #2067: bug: incorrect sequence number error on rapid consecutive transactions

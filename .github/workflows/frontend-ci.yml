@@ -116,6 +116,9 @@ jobs:
         if: steps.node-modules-cache.outputs.cache-hit != 'true'
         run: npm ci
 
+      - name: Dependency vulnerability scan (high severity)
+        run: npm audit --audit-level=high
+
       - name: Lint
         run: npm run lint
 
