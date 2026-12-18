@@ -31,27 +31,35 @@ const connectSrc = Array.from(
   new Set([...API_ENDPOINTS, ...IPFS_GATEWAYS, ...STELLAR_RPC]),
 );
 
+const cspDirectives = [
+  "default-src 'self'",
+  // No 'unsafe-eval' or 'unsafe-inline' in production script-src.
+  isDev
+    ? "script-src 'self' 'unsafe-eval' 'unsafe-inline'"
+    : "script-src 'self'",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob: https:",
+  "font-src 'self' data:",
+  `connect-src ${connectSrc.join(' ')}`,
+  "frame-ancestors 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+  "object-src 'none'",
+  "require-trusted-types-for 'script'",
+  'trusted-types default',
+  'upgrade-insecure-requests',
+];
+
+const cspValue = cspDirectives.join('; ');
+
 const securityHeaders = [
   {
     key: 'Content-Security-Policy',
-    value: [
-      "default-src 'self'",
-      // No 'unsafe-eval' or 'unsafe-inline' in production script-src.
-      isDev
-        ? "script-src 'self' 'unsafe-eval' 'unsafe-inline'"
-        : "script-src 'self'",
-      "style-src 'self' 'unsafe-inline'",
-      "img-src 'self' data: blob: https:",
-      "font-src 'self' data:",
-      `connect-src ${connectSrc.join(' ')}`,
-      "frame-ancestors 'none'",
-      "base-uri 'self'",
-      "form-action 'self'",
-      "object-src 'none'",
-      "require-trusted-types-for 'script'",
-      'trusted-types default',
-      'upgrade-insecure-requests',
-    ].join('; '),
+    value: cspValue,
+  },
+  {
+    key: 'Content-Security-Policy-Report-Only',
+    value: cspValue,
   },
   {
     key: 'Report-To',
@@ -75,6 +83,22 @@ const securityHeaders = [
   },
 ];
 
+// Content-hashed build artifacts can be cached immutably for a long time.
+const immutableAssetHeaders = [
+  {
+    key: 'Cache-Control',
+    value: 'public, max-age=31536000, immutable',
+  },
+];
+
+// HTML/entry documents must revalidate so new deploys are picked up immediately.
+const documentHeaders = [
+  {
+    key: 'Cache-Control',
+    value: 'public, max-age=0, must-revalidate',
+  },
+];
+
 const nextConfig = {
   reactStrictMode: true,
   async headers() {
@@ -82,6 +106,18 @@ const nextConfig = {
       {
         source: '/:path*',
         headers: securityHeaders,
+      },
+      {
+        source: '/_next/static/:path*',
+        headers: immutableAssetHeaders,
+      },
+      {
+        source: '/static/:path*',
+        headers: immutableAssetHeaders,
+      },
+      {
+        source: '/:path*',
+        headers: documentHeaders,
       },
     ];
   },

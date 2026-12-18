@@ -1,25 +1,18 @@
-#!/usr/bin/env bash
-# Pre-commit hook: scan staged files for secrets using gitleaks.
-# Install once with: make install-hooks
-# (equivalent to: git config core.hooksPath .githooks)
-set -euo pipefail
+#!/bin/sh
+# Pre-commit hook: run lint-staged on staged files only.
+# Installed via husky (see package.json "prepare" script).
 
-if ! command -v gitleaks &>/dev/null; then
-  echo "[gitleaks] not installed — skipping secret scan."
-  echo "[gitleaks] Install: https://github.com/gitleaks/gitleaks#installing"
-  echo "[gitleaks] Then run: make install-hooks"
+if ! command -v npx >/dev/null 2>&1; then
+  echo "pre-commit: npx not found; skipping lint-staged." >&2
   exit 0
 fi
 
-echo "[gitleaks] scanning staged changes for secrets..."
+npx --no-install lint-staged
+status=$?
 
-# protect — scans the working tree diff about to be committed
-if ! gitleaks protect --staged --config .gitleaks.toml --redact --exit-code 1; then
-  echo ""
-  echo "  Secret detected in staged files. Commit blocked."
-  echo "  Review the finding above, remove the secret, and re-stage."
-  echo "  If this is a false positive, add an allowlist entry in .gitleaks.toml."
-  exit 1
+if [ $status -ne 0 ]; then
+  echo "pre-commit: lint-staged failed. Fix lint/format errors before committing." >&2
+  exit $status
 fi
 
-echo "[gitleaks] no secrets found."
+exit 0

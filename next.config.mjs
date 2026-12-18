@@ -37,6 +37,22 @@ const securityHeaders = [
   },
 ];
 
+// Content-hashed build artifacts can be cached immutably for a long time.
+const immutableAssetHeaders = [
+  {
+    key: 'Cache-Control',
+    value: 'public, max-age=31536000, immutable',
+  },
+];
+
+// HTML/entry documents must revalidate so new deploys are picked up immediately.
+const documentHeaders = [
+  {
+    key: 'Cache-Control',
+    value: 'public, max-age=0, must-revalidate',
+  },
+];
+
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
@@ -54,6 +70,18 @@ const nextConfig = {
       {
         source: '/:path*',
         headers: securityHeaders,
+      },
+      {
+        source: '/_next/static/:path*',
+        headers: immutableAssetHeaders,
+      },
+      {
+        source: '/static/:path*',
+        headers: immutableAssetHeaders,
+      },
+      {
+        source: '/:path*',
+        headers: documentHeaders,
       },
     ];
   },

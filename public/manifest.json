@@ -1,0 +1,16 @@
+{
+  "name": "Handsoff",
+  "short_name": "Handsoff",
+  "description": "Handsoff mobile PWA with push notifications",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#000000",
+  "gcm_sender_id": "103953800507",
+  "push": {
+    "enabled": true,
+    "permission": "notifications",
+    "service_worker": "/sw.js",
+    "subscription_endpoint": "/api/push/subscriptions"
+  }
+}
