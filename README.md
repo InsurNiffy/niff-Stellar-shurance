@@ -151,3 +151,6 @@ for status, owners, and acceptance criteria. **Priority: Critical — Layer: All
 
 <!-- handsoff-issue-1796 -->
 - #1796: C-28 Contract — Appeal mechanism: open, vote, and finalize appeal round
+
+<!-- handsoff-issue-2031 -->
+- #2031: bug: memory leak in Horizon event listener after 24h uptime
