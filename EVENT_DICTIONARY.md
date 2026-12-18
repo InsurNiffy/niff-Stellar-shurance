@@ -33,6 +33,14 @@ tables below, CI fails and prints a diff of the undocumented events.
 | `GovernanceProposalExecuted` | `governance` | `execute` | A governance proposal has been executed. |
 | `OraclePriceUpdated` | `oracle` | `update_price` | The oracle price feed has been updated. |
 
+## Partner webhook delivery
+
+Partners can register webhook endpoints for policy and claim lifecycle events.
+Webhook notifications are delivered when the following events occur:
+
+- **Policy lifecycle:** `PolicyIssued`, `PolicyRenewed`, `PolicyCancelled`
+- **Claim lifecycle:** `ClaimFiled`, `ClaimApproved`, `ClaimRejected`, `ClaimPaid`
+
 > Keep this table in sync with `contracts/niffyinsure/src/events.rs`. The CI
 > validator is the source of truth for completeness; this table is the source
 > of truth for documentation.

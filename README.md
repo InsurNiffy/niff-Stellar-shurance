@@ -453,6 +453,9 @@ Step-by-step response procedures for the top 10 likely production incidents.
 <!-- handsoff-issue-1796 -->
 - #1796: C-28 Contract — Appeal mechanism: open, vote, and finalize appeal round
 
+<!-- handsoff-issue-2078 -->
+- #2078: bug: email notifications sent in wrong locale for international users
+
 <!-- handsoff-issue-2083 -->
 - #2083: chore: consolidate notification templates into a single template engine
 
@@ -473,4 +476,3 @@ Step-by-step response procedures for the top 10 likely production incidents.
 
 <!-- handsoff-issue-2118 -->
 - #2118: feat: IP allowlist for admin panel access
-

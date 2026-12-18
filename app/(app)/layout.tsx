@@ -1,13 +1,13 @@
 'use client';
 
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  StellarWalletsKit,
-  FreighterModule,
-  xBullModule,
-  LobstrModule,
-  WalletNetwork,
-} from '@creit.tech/stellar-wallets-kit';
+import Link from 'next/link';
+import { usePathname } from 'next/navigation';
+import type { ReactNode } from 'react';
+
+const NAV_ITEMS = [
+  { href: '/', label: 'Dashboard' },
+  { href: '/notifications/preferences', label: 'Notification Preferences' },
+];
 
 const STORAGE_KEY = 'wallet.session';
 const NOTIFICATIONS_STORAGE_KEY = 'notifications.read';
@@ -162,7 +162,8 @@ async function registerPushSubscription(): Promise<void> {
   }
 }
 
-export default function AppLayout({ children }: { children: React.ReactNode }) {
+export default function AppLayout({ children }: { children: ReactNode }) {
+  const pathname = usePathname();
   const [address, setAddress] = useState<string | null>(null);
   const [extensionAvailable, setExtensionAvailable] = useState(true);
   const [networkMismatch, setNetworkMismatch] = useState(false);
@@ -309,141 +310,160 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
 
   return (
     <WalletContext.Provider value={value}>
-      {!extensionAvailable && (
-        <div
-          role="status"
-          className="w-full bg-amber-100 px-4 py-2 text-center text-sm text-amber-900"
-        >
-          Wallet extension not detected. Install Freighter, xBull, or Lobstr to connect.
-        </div>
-      )}
-      {networkMismatch && (
-        <div
-          role="alertdialog"
-          aria-modal="true"
-          aria-labelledby="network-mismatch-title"
-          aria-describedby="network-mismatch-desc"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
-        >
-          <div className="w-full max-w-md rounded-lg bg-white p-6 shadow-xl">
-            <h2
-              id="network-mismatch-title"
-              className="text-lg font-semibold text-gray-900"
-            >
-              Wrong network
-            </h2>
-            <p
-              id="network-mismatch-desc"
-              className="mt-2 text-sm text-gray-700"
-            >
-              Your wallet is connected to a different network than this app. Switch
-              your wallet to the correct network to continue.
-            </p>
+      <div className="min-h-screen bg-gray-50">
+        <header className="border-b bg-white">
+          <nav className="mx-auto flex max-w-5xl items-center gap-6 px-4 py-3">
+            {NAV_ITEMS.map((item) => {
+              const active =
+                item.href === '/'
+                  ? pathname === '/'
+                  : pathname?.startsWith(item.href);
+              return (
+                <Link
+                  key={item.href}
+                  href={item.href}
+                  className={
+                    active
+                      ? 'text-sm font-semibold text-gray-900'
+                      : 'text-sm text-gray-600 hover:text-gray-900'
+                  }
+                >
+                  {item.label}
+                </Link>
+              );
+            })}
+          </nav>
+        </header>
+        {!extensionAvailable && (
+          <div
+            role="status"
+            className="w-full bg-amber-100 px-4 py-2 text-center text-sm text-amber-900"
+          >
+            Wallet extension not detected. Install Freighter, xBull, or Lobstr to connect.
+          </div>
+        )}
+        {networkMismatch && (
+          <div
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="network-mismatch-title"
+            aria-describedby="network-mismatch-desc"
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
+          >
+            <div className="w-full max-w-md rounded-lg bg-white p-6 shadow-xl">
+              <h2
+                id="network-mismatch-title"
+                className="text-lg font-semibold text-gray-900"
+              >
+                Wrong network
+              </h2>
+              <p
+                id="network-mismatch-desc"
+                className="mt-2 text-sm text-gray-700"
+              >
+                Your wallet is connected to a different network than this app. Switch
+                your wallet to the correct network to continue.
+              </p>
+              <button
+                type="button"
+                autoFocus
+                onClick={() => void checkNetwork()}
+                className="mt-4 w-full rounded-md bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-2"
+              >
+                Switch Network
+              </button>
+            </div>
+          </div>
+        )}
+        {address && (
+          <div className="relative flex justify-end px-4 pt-2">
             <button
               type="button"
-              autoFocus
-              onClick={() => void checkNetwork()}
-              className="mt-4 w-full rounded-md bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-2"
+              aria-label={`Notifications${unreadCount > 0 ? ` (${unreadCount} unread)` : ''}`}
+              aria-haspopup="true"
+              aria-expanded={notificationsOpen}
+              onClick={() => setNotificationsOpen((open) => !open)}
+              className="relative rounded-full p-2 text-gray-600 hover:bg-gray-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
             >
-              Switch Network
+              <svg
+                xmlns="http://www.w3.org/2000/svg"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth={2}
+                className="h-5 w-5"
+                aria-hidden="true"
+              >
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9"
+                />
+              </svg>
+              {unreadCount > 0 && (
+                <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-red-600 px-1 text-[10px] font-semibold leading-none text-white">
+                  {unreadCount}
+                </span>
+              )}
             </button>
-          </div>
-        </div>
-      )}
-      {address && (
-        <div className="relative flex justify-end px-4 pt-2">
-          <button
-            type="button"
-            aria-label={`Notifications${unreadCount > 0 ? ` (${unreadCount} unread)` : ''}`}
-            aria-haspopup="true"
-            aria-expanded={notificationsOpen}
-            onClick={() => setNotificationsOpen((open) => !open)}
-            className="relative rounded-full p-2 text-gray-600 hover:bg-gray-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
-          >
-            <svg
-              xmlns="http://www.w3.org/2000/svg"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth={2}
-              className="h-5 w-5"
-              aria-hidden="true"
-            >
-              <path
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9"
-              />
-            </svg>
-            {unreadCount > 0 && (
-              <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-red-600 px-1 text-[10px] font-semibold leading-none text-white">
-                {unreadCount}
-              </span>
-            )}
-          </button>
-          {notificationsOpen && (
-            <div
-              role="menu"
-              className="absolute right-4 top-full z-40 mt-2 w-80 rounded-lg border border-gray-200 bg-white shadow-lg"
-            >
-              <div className="flex items-center justify-between border-b border-gray-100 px-4 py-2">
-                <span className="text-sm font-semibold text-gray-900">Notifications</span>
-                <button
-                  type="button"
-                  onClick={markAllAsRead}
-                  disabled={unreadCount === 0}
-                  className="text-xs font-medium text-indigo-600 hover:text-indigo-700 disabled:cursor-not-allowed disabled:text-gray-400"
-                >
-                  Mark all as read
-                </button>
-              </div>
-              <ul className="max-h-80 overflow-y-auto">
-                {RECENT_NOTIFICATIONS.map((notification) => {
-                  const isRead = readIds.has(notification.id);
-                  return (
-                    <li key={notification.id}>
-                      <button
-                        type="button"
-                        role="menuitem"
-                        onClick={() => markAsRead(notification.id)}
-                        className={`flex w-full items-start gap-2 px-4 py-3 text-left hover:bg-gray-50 ${
-                          isRead ? 'bg-white' : 'bg-indigo-50'
-                        }`}
-                      >
-                        <span
-                          aria-hidden="true"
-                          className={`mt-1.5 h-2 w-2 flex-shrink-0 rounded-full ${
-                            isRead ? 'bg-transparent' : 'bg-indigo-600'
+            {notificationsOpen && (
+              <div
+                role="menu"
+                className="absolute right-4 top-full z-40 mt-2 w-80 rounded-lg border border-gray-200 bg-white shadow-lg"
+              >
+                <div className="flex items-center justify-between border-b border-gray-100 px-4 py-2">
+                  <span className="text-sm font-semibold text-gray-900">Notifications</span>
+                  <button
+                    type="button"
+                    onClick={markAllAsRead}
+                    disabled={unreadCount === 0}
+                    className="text-xs font-medium text-indigo-600 hover:text-indigo-700 disabled:cursor-not-allowed disabled:text-gray-400"
+                  >
+                    Mark all as read
+                  </button>
+                </div>
+                <ul className="max-h-80 overflow-y-auto">
+                  {RECENT_NOTIFICATIONS.map((notification) => {
+                    const isRead = readIds.has(notification.id);
+                    return (
+                      <li key={notification.id}>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => markAsRead(notification.id)}
+                          className={`flex w-full items-start gap-2 px-4 py-3 text-left hover:bg-gray-50 ${
+                            isRead ? 'bg-white' : 'bg-indigo-50'
                           }`}
-                        />
-                        <span className="flex-1">
+                        >
                           <span
-                            className={`block text-sm ${
-                              isRead ? 'text-gray-600' : 'font-medium text-gray-900'
+                            aria-hidden="true"
+                            className={`mt-1.5 h-2 w-2 flex-shrink-0 rounded-full ${
+                              isRead ? 'bg-transparent' : 'bg-indigo-600'
                             }`}
-                          >
-                            {notification.title}
+                          />
+                          <span className="flex-1">
+                            <span
+                              className={`block text-sm ${
+                                isRead ? 'text-gray-600' : 'font-medium text-gray-900'
+                              }`}
+                            >
+                              {notification.title}
+                            </span>
+                            <span className="mt-0.5 block text-xs text-gray-500">
+                              {new Date(notification.timestamp).toLocaleString()}
+                            </span>
                           </span>
-                          <span className="mt-0.5 block text-xs text-gray-500">
-                            {new Date(notification.timestamp).toLocaleString()}
-                          </span>
-                        </span>
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
-            </div>
-          )}
-        </div>
-      )}
-      {children}
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            )}
+          </div>
+        )}
+        <main className="mx-auto max-w-5xl px-4 py-6">{children}</main>
+      </div>
     </WalletContext.Provider>
   );
-}
-
-export function useWallet(): WalletContextValue {
-  const ctx = useContext(WalletContext);
-  if (!ctx) throw new Error('useWallet must be used within AppLayout');
-  return ctx;
 }
