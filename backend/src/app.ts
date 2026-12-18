@@ -2,6 +2,7 @@ import express, { Request, Response, NextFunction } from 'express';
 import express, { Request, Response, NextFunction } from 'express';
 import helmet from 'helmet';
 import cors from 'cors';
+import zlib from 'zlib';
 import { createClient, RedisClientType } from 'redis';
 import policiesRouter from './routes/policies';
 import claimsRouter from './routes/claims';
@@ -90,6 +91,32 @@ app.use(
     optionsSuccessStatus: 204,
   })
 );
+
+// Brotli compression for JSON API responses (Issue #2108).
+// Compresses response bodies when the client advertises `accept-encoding: br`.
+app.use((req: Request, res: Response, next: NextFunction) => {
+  const acceptEncoding = req.header('accept-encoding') || '';
+  const wantsBrotli = /\bbr\b/.test(acceptEncoding);
+  if (!wantsBrotli) {
+    next();
+    return;
+  }
+  res.setHeader('Vary', 'Accept-Encoding');
+  const originalJson = res.json.bind(res);
+  res.json = (body: unknown): Response => {
+    const payload = JSON.stringify(body);
+    try {
+      const compressed = zlib.brotliCompressSync(Buffer.from(payload));
+      res.setHeader('Content-Encoding', 'br');
+      res.setHeader('Content-Length', String(compressed.length));
+      return res.send(compressed);
+    } catch {
+      res.setHeader('Content-Length', String(Buffer.byteLength(payload)));
+      return originalJson(body);
+    }
+  };
+  next();
+});
 
 app.use(express.json());
 
