@@ -7,6 +7,11 @@ resolver = "2"
 # on every PR touching Cargo.toml. Prefer upgrading to a fixed release; only
 # unresolvable advisories may remain, each with a documented mitigating control.
 
+# Pin the Stellar SDK (soroban-sdk) to the latest stable release (issue #2063).
+# Workspace-level dependency so every contract member resolves the same version.
+[workspace.dependencies]
+soroban-sdk = "22.0.0"
+
 [profile.release]
 opt-level = "z"
 overflow-checks = true

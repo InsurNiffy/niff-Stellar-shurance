@@ -17,7 +17,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        sdk: [pinned, next-minor]
+        sdk: [pinned, latest]
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -32,16 +32,20 @@ jobs:
         run: |
           manifest=contracts/niffyinsure/Cargo.toml
           pinned=$(grep -oP 'soroban-sdk\s*=\s*\{\s*version\s*=\s*"=\K[^"]+' "$manifest" | head -n1)
-          if [ "${{ matrix.sdk }}" = "next-minor" ]; then
-            # Next release line after the pinned one (e.g. 25.3.1 -> 26.x)
-            major=$(echo "$pinned" | cut -d. -f1)
-            echo "version=$((major + 1))" >> "$GITHUB_OUTPUT"
+          if [ "${{ matrix.sdk }}" = "latest" ]; then
+            # Latest stable release published on crates.io
+            latest=$(cargo search soroban-sdk --limit 1 | grep -oP '^soroban-sdk = "\K[^"]+' | head -n1)
+            if [ -z "$latest" ]; then
+              echo "::error::Could not resolve latest soroban-sdk version"
+              exit 1
+            fi
+            echo "version=$latest" >> "$GITHUB_OUTPUT"
           else
             echo "version=$pinned" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Pin soroban-sdk to ${{ steps.sdk.outputs.version }}
-        if: matrix.sdk == 'next-minor'
+        if: matrix.sdk == 'latest'
         run: |
           sed -i -E 's/(soroban-sdk = \{ version = )"=[^"]+"/\1"${{ steps.sdk.outputs.version }}"/' \
             contracts/niffyinsure/Cargo.toml
@@ -61,9 +65,9 @@ jobs:
         with:
           script: |
             const owner = 'contract-owner';
-            const title = `SDK compatibility failure: soroban-sdk next-minor (${new Date().toISOString().slice(0, 10)})`;
+            const title = `SDK compatibility failure: soroban-sdk latest stable (${new Date().toISOString().slice(0, 10)})`;
             const body = [
-              'The weekly SDK compatibility job failed against `soroban-sdk` next-minor.',
+              'The weekly SDK compatibility job failed against the latest stable `soroban-sdk` release.',
               '',
               `- Workflow run: ${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`,
               `- Commit: ${context.sha}`,
