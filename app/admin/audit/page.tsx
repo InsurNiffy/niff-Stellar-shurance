@@ -13,6 +13,13 @@ interface AuditEntry {
   detail: string;
 }
 
+interface ExportJob {
+  jobId: string;
+  status: 'queued' | 'processing' | 'completed' | 'failed';
+  downloadUrl?: string;
+  error?: string;
+}
+
 const AUDIT_LOG: AuditEntry[] = [
   { id: 'a1', timestamp: '2024-06-01T10:12:00Z', actor: 'admin.alice', action: 'governance', detail: 'Updated quorum to 60%' },
   { id: 'a2', timestamp: '2024-06-01T10:45:00Z', actor: 'admin.bob', action: 'voter', detail: 'Added voter GABC...XYZ' },
@@ -30,20 +37,89 @@ const AUDIT_LOG: AuditEntry[] = [
 
 const PAGE_SIZE = 5;
 const ACTIONS: AuditAction[] = ['governance', 'voter', 'claim', 'auth'];
+const ASYNC_EXPORT_THRESHOLD = 10000;
+const GRAFANA_DASHBOARD_URL =
+  process.env.NEXT_PUBLIC_GRAFANA_DASHBOARD_URL ?? 'https://grafana.example.com/d/observability';
+
+function escapeCsvValue(value: string): string {
+  if (/[",\n\r]/.test(value)) {
+    return `"${value.replace(/"/g, '""')}"`;
+  }
+  return value;
+}
+
+type ProductType = 'life' | 'health' | 'property' | 'travel';
+
+interface RevenueRecord {
+  id: string;
+  date: string;
+  productType: ProductType;
+  amount: number;
+}
+
+const REVENUE_RECORDS: RevenueRecord[] = [
+  { id: 'r1', date: '2024-06-01', productType: 'life', amount: 12500 },
+  { id: 'r2', date: '2024-06-02', productType: 'health', amount: 8400 },
+  { id: 'r3', date: '2024-06-03', productType: 'property', amount: 15200 },
+  { id: 'r4', date: '2024-06-04', productType: 'travel', amount: 4300 },
+  { id: 'r5', date: '2024-06-05', productType: 'life', amount: 9800 },
+  { id: 'r6', date: '2024-06-06', productType: 'health', amount: 11200 },
+  { id: 'r7', date: '2024-06-07', productType: 'property', amount: 7600 },
+  { id: 'r8', date: '2024-06-08', productType: 'travel', amount: 5100 },
+];
+
+const PRODUCT_TYPES: ProductType[] = ['life', 'health', 'property', 'travel'];
 
 export default function AdminAuditPage() {
   const [actionFilter, setActionFilter] = useState<AuditAction | 'all'>('all');
   const [actorFilter, setActorFilter] = useState('');
+  const [searchQuery, setSearchQuery] = useState('');
   const [page, setPage] = useState(1);
+  const [productFilter, setProductFilter] = useState<ProductType | 'all'>('all');
+  const [startDate, setStartDate] = useState('');
+  const [endDate, setEndDate] = useState('');
+  const [exportJob, setExportJob] = useState<ExportJob | null>(null);
+  const [exportError, setExportError] = useState<string | null>(null);
+  const [isExporting, setIsExporting] = useState(false);
 
   const filtered = useMemo(() => {
     const actor = actorFilter.trim().toLowerCase();
+    const query = searchQuery.trim().toLowerCase();
+    const start = startDate ? new Date(`${startDate}T00:00:00`).getTime() : null;
+    const end = endDate ? new Date(`${endDate}T23:59:59.999`).getTime() : null;
     return AUDIT_LOG.filter((entry) => {
       const matchesAction = actionFilter === 'all' || entry.action === actionFilter;
       const matchesActor = actor === '' || entry.actor.toLowerCase().includes(actor);
-      return matchesAction && matchesActor;
+      const matchesQuery =
+        query === '' ||
+        entry.actor.toLowerCase().includes(query) ||
+        entry.detail.toLowerCase().includes(query) ||
+        entry.action.toLowerCase().includes(query);
+      const ts = new Date(entry.timestamp).getTime();
+      const matchesStart = start === null || ts >= start;
+      const matchesEnd = end === null || ts <= end;
+      return matchesAction && matchesActor && matchesQuery && matchesStart && matchesEnd;
     });
-  }, [actionFilter, actorFilter]);
+  }, [actionFilter, actorFilter, searchQuery, startDate, endDate]);
+
+  const claimEntries = useMemo(
+    () => filtered.filter((entry) => entry.action === 'claim'),
+    [filtered],
+  );
+
+  const filteredRevenue = useMemo(() => {
+    return REVENUE_RECORDS.filter((record) => {
+      const matchesProduct = productFilter === 'all' || record.productType === productFilter;
+      const matchesStart = startDate === '' || record.date >= startDate;
+      const matchesEnd = endDate === '' || record.date <= endDate;
+      return matchesProduct && matchesStart && matchesEnd;
+    });
+  }, [productFilter, startDate, endDate]);
+
+  const revenueTotal = useMemo(
+    () => filteredRevenue.reduce((sum, record) => sum + record.amount, 0),
+    [filteredRevenue],
+  );
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const currentPage = Math.min(page, totalPages);
@@ -59,15 +135,162 @@ export default function AdminAuditPage() {
     setPage(1);
   };
 
+  const handleStartDateChange = (value: string) => {
+    setStartDate(value);
+    setPage(1);
+  };
+
+  const handleEndDateChange = (value: string) => {
+    setEndDate(value);
+    setPage(1);
+  };
+
+  const handleExportClaims = () => {
+    const header = ['id', 'timestamp', 'actor', 'action', 'detail'];
+    const rows = claimEntries.map((entry) => [
+      entry.id,
+      entry.timestamp,
+      entry.actor,
+      entry.action,
+      entry.detail,
+    ]);
+    const csv = [header, ...rows]
+      .map((row) => row.map((cell) => escapeCsvValue(String(cell))).join(','))
+      .join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `claims-export-${startDate || 'all'}-to-${endDate || 'all'}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
+
+  const handleExport = async () => {
+    setExportError(null);
+    setIsExporting(true);
+    try {
+      const response = await fetch('/api/admin/audit/export', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: actionFilter,
+          actor: actorFilter.trim(),
+          async: filtered.length > ASYNC_EXPORT_THRESHOLD,
+        }),
+      });
+      if (!response.ok) {
+        throw new Error(`Export request failed (${response.status})`);
+      }
+      const data = (await response.json()) as Partial<ExportJob>;
+      if (!data.jobId) {
+        throw new Error('Export job was not created');
+      }
+      setExportJob({
+        jobId: data.jobId,
+        status: data.status ?? 'queued',
+        downloadUrl: data.downloadUrl,
+      });
+    } catch (err) {
+      setExportError(err instanceof Error ? err.message : 'Failed to start export');
+    } finally {
+      setIsExporting(false);
+    }
+  };
+
+  const refreshExportStatus = async () => {
+    if (!exportJob) return;
+    setExportError(null);
+    try {
+      const response = await fetch(`/api/admin/audit/export/${encodeURIComponent(exportJob.jobId)}`);
+      if (!response.ok) {
+        throw new Error(`Status check failed (${response.status})`);
+      }
+      const data = (await response.json()) as Partial<ExportJob>;
+      setExportJob((prev) =>
+        prev
+          ? {
+              ...prev,
+              status: data.status ?? prev.status,
+              downloadUrl: data.downloadUrl ?? prev.downloadUrl,
+              error: data.error,
+            }
+          : prev,
+      );
+    } catch (err) {
+      setExportError(err instanceof Error ? err.message : 'Failed to check export status');
+    }
+  };
+
   return (
     <AdminRoleGuard>
       <div className="space-y-6 p-6">
-        <header>
-          <h1 className="text-2xl font-semibold">Audit Log</h1>
-          <p className="text-sm text-gray-500">Review administrative actions across the protocol.</p>
+        <header className="flex flex-wrap items-start justify-between gap-4">
+          <div>
+            <h1 className="text-2xl font-semibold">Audit Log</h1>
+            <p className="text-sm text-gray-500">Review administrative actions across the protocol.</p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <a
+              className="rounded border px-3 py-2 text-sm"
+              href={GRAFANA_DASHBOARD_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              Open Grafana dashboard
+            </a>
+            <button
+              type="button"
+              className="rounded border px-3 py-2 text-sm disabled:opacity-50"
+              disabled={isExporting}
+              onClick={handleExport}
+            >
+              {isExporting ? 'Starting export…' : 'Export CSV'}
+            </button>
+          </div>
         </header>
 
+        {exportError && (
+          <p className="rounded border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+            {exportError}
+          </p>
+        )}
+
+        {exportJob && (
+          <div className="flex flex-wrap items-center gap-3 rounded border bg-gray-50 px-3 py-2 text-sm">
+            <span>
+              Export job <code>{exportJob.jobId}</code> · status:{' '}
+              <span className="font-medium capitalize">{exportJob.status}</span>
+            </span>
+            {exportJob.status === 'completed' && exportJob.downloadUrl && (
+              <a className="rounded border px-3 py-1" href={exportJob.downloadUrl}>
+                Download CSV
+              </a>
+            )}
+            {(exportJob.status === 'queued' || exportJob.status === 'processing') && (
+              <button type="button" className="rounded border px-3 py-1" onClick={refreshExportStatus}>
+                Refresh status
+              </button>
+            )}
+            {exportJob.status === 'failed' && exportJob.error && (
+              <span className="text-red-700">{exportJob.error}</span>
+            )}
+          </div>
+        )}
+
         <div className="flex flex-wrap gap-4">
+          <label className="flex flex-col text-sm">
+            <span className="mb-1 font-medium">Search</span>
+            <input
+              className="rounded border px-3 py-2"
+              placeholder="Search actor, action, or detail"
+              value={searchQuery}
+              onChange={(e) => handleSearchChange(e.target.value)}
+            />
+          </label>
+
           <label className="flex flex-col text-sm">
             <span className="mb-1 font-medium">Action</span>
             <select
@@ -93,62 +316,161 @@ export default function AdminAuditPage() {
               onChange={(e) => handleActorChange(e.target.value)}
             />
           </label>
-        </div>
 
-        <div className="overflow-x-auto rounded border">
-          <table className="min-w-full text-sm">
-            <thead className="bg-gray-50 text-left">
-              <tr>
-                <th className="px-4 py-2 font-medium">Timestamp</th>
-                <th className="px-4 py-2 font-medium">Actor</th>
-                <th className="px-4 py-2 font-medium">Action</th>
-                <th className="px-4 py-2 font-medium">Detail</th>
-              </tr>
-            </thead>
-            <tbody>
-              {pageEntries.length === 0 ? (
-                <tr>
-                  <td className="px-4 py-6 text-center text-gray-500" colSpan={4}>
-                    No audit entries match the current filters.
-                  </td>
-                </tr>
-              ) : (
-                pageEntries.map((entry) => (
-                  <tr key={entry.id} className="border-t">
-                    <td className="px-4 py-2">{new Date(entry.timestamp).toLocaleString()}</td>
-                    <td className="px-4 py-2">{entry.actor}</td>
-                    <td className="px-4 py-2 capitalize">{entry.action}</td>
-                    <td className="px-4 py-2">{entry.detail}</td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
+          <label className="flex flex-col text-sm">
+            <span className="mb-1 font-medium">Start date</span>
+            <input
+              type="date"
+              className="rounded border px-3 py-2"
+              value={startDate}
+              onChange={(e) => handleStartDateChange(e.target.value)}
+            />
+          </label>
+
+          <label className="flex flex-col text-sm">
+            <span className="mb-1 font-medium">End date</span>
+            <input
+              type="date"
+              className="rounded border px-3 py-2"
+              value={endDate}
+              onChange={(e) => handleEndDateChange(e.target.value)}
+            />
+          </label>
+
+          <div className="flex items-end">
+            <button
+              type="button"
+              className="rounded border px-3 py-2 text-sm font-medium disabled:opacity-50"
+              disabled={claimEntries.length === 0}
+              onClick={handleExportClaims}
+            >
+              Export claims
+            </button>
+          </div>
         </div>
 
         <div className="flex items-center justify-between text-sm">
           <span className="text-gray-500">
-            {filtered.length} entr{filtered.length === 1 ? 'y' : 'ies'} · Page {currentPage} of {totalPages}
+            Showing {pageEntries.length} of {filtered.length} entries
           </span>
-          <div className="flex gap-2">
+          <div className="flex items-center gap-2">
             <button
               type="button"
-              className="rounded border px-3 py-1 disabled:opacity-50"
-              disabled={currentPage <= 1}
-              onClick={() => setPage((p) => Math.max(1, p - 1))}
+              className="rounded border px-3 py-2 text-sm font-medium disabled:opacity-50"
+              disabled={claimEntries.length === 0}
+              onClick={handleExportClaims}
             >
-              Previous
-            </button>
-            <button
-              type="button"
-              className="rounded border px-3 py-1 disabled:opacity-50"
-              disabled={currentPage >= totalPages}
-              onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-            >
-              Next
+              Export claims CSV
             </button>
           </div>
         </div>
+
+        <section className="space-y-4">
+          <header>
+            <h2 className="text-xl font-semibold">Revenue Report</h2>
+            <p className="text-sm text-gray-500">Filter and export revenue by product type and date range.</p>
+          </header>
+
+          <div className="flex flex-wrap gap-4">
+            <label className="flex flex-col text-sm">
+              <span className="mb-1 font-medium">Product</span>
+            </button>
+          </div>
+        </div>
+
+        <section className="space-y-4">
+          <header>
+            <h2 className="text-xl font-semibold">Revenue Report</h2>
+            <p className="text-sm text-gray-500">Filter and export revenue by product type and date range.</p>
+          </header>
+
+          <div className="flex flex-wrap gap-4">
+            <label className="flex flex-col text-sm">
+              <span className="mb-1 font-medium">Product</span>
+              <select
+                className="rounded border px-3 py-2"
+                value={productFilter}
+                onChange={(e) => setProductFilter(e.target.value as ProductType | 'all')}
+              >
+                <option value="all">All products</option>
+                {PRODUCT_TYPES.map((product) => (
+                  <option key={product} value={product}>
+                    {product}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <label className="flex flex-col text-sm">
+              <span className="mb-1 font-medium">Start date</span>
+              <input
+                type="date"
+                className="rounded border px-3 py-2"
+                value={startDate}
+                onChange={(e) => setStartDate(e.target.value)}
+              />
+            </label>
+
+            <label className="flex flex-col text-sm">
+              <span className="mb-1 font-medium">End date</span>
+              <input
+                type="date"
+                className="rounded border px-3 py-2"
+                value={endDate}
+                onChange={(e) => setEndDate(e.target.value)}
+              />
+            </label>
+          </div>
+
+          <div className="overflow-x-auto rounded border">
+            <table className="min-w-full text-sm">
+              <thead className="bg-gray-50 text-left">
+                <tr>
+                  <th className="px-4 py-2 font-medium">Date</th>
+                  <th className="px-4 py-2 font-medium">Product</th>
+                  <th className="px-4 py-2 font-medium">Amount</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filteredRevenue.length === 0 ? (
+                  <tr>
+                    <td className="px-4 py-6 text-center text-gray-500" colSpan={3}>
+                      No revenue records match the current filters.
+                    </td>
+                  </tr>
+                ) : (
+                  filteredRevenue.map((record) => (
+                    <tr key={record.id} className="border-t">
+                      <td className="px-4 py-2">{record.date}</td>
+                      <td className="px-4 py-2 capitalize">{record.productType}</td>
+                      <td className="px-4 py-2">${record.amount.toLocaleString()}</td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+
+          <div className="flex items-center justify-between text-sm">
+            <span className="font-medium">Total: ${revenueTotal.toLocaleString()}</span>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                className="rounded border px-3 py-1"
+                onClick={() => handleExport('csv')}
+              >
+                Export CSV
+              </button>
+              <button
+                type="button"
+                className="rounded border px-3 py-1"
+                onClick={() => handleExport('json')}
+              >
+                Export JSON
+              </button>
+            </div>
+          </div>
+        </section>
       </div>
     </AdminRoleGuard>
   );

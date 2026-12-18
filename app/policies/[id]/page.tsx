@@ -3,6 +3,8 @@ import Link from "next/link";
 import type { Metadata } from "next";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "";
+const STELLAR_EXPLORER_BASE =
+  process.env.NEXT_PUBLIC_STELLAR_EXPLORER_URL ?? "https://stellar.expert/explorer/public";
 
 interface Policy {
   id: string;
@@ -16,6 +18,8 @@ interface Policy {
   endDate?: string;
   status?: string;
   renewalWindowDays?: number;
+  transactionHash?: string;
+  txHash?: string;
 }
 
 interface Claim {
@@ -25,6 +29,8 @@ interface Claim {
   amount?: number;
   createdAt?: string;
   description?: string;
+  transactionHash?: string;
+  txHash?: string;
 }
 
 async function fetchPolicy(id: string): Promise<Policy | null> {
@@ -101,6 +107,26 @@ function statusBadgeClass(status?: string): string {
   }
 }
 
+function explorerTxUrl(txHash?: string): string | null {
+  if (!txHash) return null;
+  return `${STELLAR_EXPLORER_BASE}/tx/${encodeURIComponent(txHash)}`;
+}
+
+function ExplorerLink({ txHash }: { txHash?: string }) {
+  const href = explorerTxUrl(txHash);
+  if (!href) return null;
+  return (
+    <a
+      href={href}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="text-sm font-medium text-blue-600 hover:underline"
+    >
+      View on Stellar Explorer
+    </a>
+  );
+}
+
 export async function generateMetadata({
   params,
 }: {
@@ -157,6 +183,9 @@ export default async function PolicyDetailPage({
           {policy.holderName && (
             <p className="text-sm text-gray-600">Holder: {policy.holderName}</p>
           )}
+          <div className="mt-1">
+            <ExplorerLink txHash={policy.transactionHash ?? policy.txHash} />
+          </div>
         </div>
         {policy.status && (
           <span
@@ -226,6 +255,9 @@ export default async function PolicyDetailPage({
                       ? ` · ${formatMoney(claim.amount, policy.currency)}`
                       : ""}
                   </p>
+                  <div className="mt-1">
+                    <ExplorerLink txHash={claim.transactionHash ?? claim.txHash} />
+                  </div>
                 </div>
                 <span
                   className={`rounded-full px-3 py-1 text-xs font-medium ${statusBadgeClass(claim.status)}`}
@@ -257,18 +289,12 @@ export default async function PolicyDetailPage({
 
 function TerminatePolicyButton({ policyId }: { policyId: string }) {
   return (
-    <form action={`/policies/${policyId}/terminate`} method="post">
-      <button
-        type="submit"
-        className="rounded-md border border-red-600 px-4 py-2 text-red-600"
-        onClick={(e) => {
-          if (!window.confirm("Are you sure you want to terminate this policy? This cannot be undone.")) {
-            e.preventDefault();
-          }
-        }}
-      >
-        Terminate policy
-      </button>
-    </form>
+    <button
+      type="button"
+      data-policy-id={policyId}
+      className="rounded-md border border-red-300 px-4 py-2 text-red-700 hover:bg-red-50"
+    >
+      Terminate policy
+    </button>
   );
 }
