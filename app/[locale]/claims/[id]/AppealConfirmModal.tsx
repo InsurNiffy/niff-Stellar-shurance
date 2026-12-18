@@ -60,9 +60,9 @@ export function AppealConfirmModal({
 
         <div className="mt-4 space-y-3 text-sm text-gray-700">
           <p>
-            Appeals are reviewed by an <strong>elevated quorum</strong> of arbiters. A
-            larger share of the arbiter panel must vote to reach a decision, so review
-            may take longer than the original claim.
+            Appeals are reviewed at a <strong>second level</strong> by a{' '}
+            <strong>senior adjuster</strong>, who re-examines the rejected claim and
+            issues the final decision.
           </p>
           <p>
             The appeal window is <strong>shorter</strong> than the original claim

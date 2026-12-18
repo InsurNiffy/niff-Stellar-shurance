@@ -38,6 +38,7 @@ export interface Claim {
   votesAgainst: number;
   quorum: number;
   deadline: string;
+  statusChangedAt?: string;
 }
 
 export interface ClaimsFilters {
@@ -52,6 +53,14 @@ export interface ClaimsPage {
 }
 
 const PAGE_SIZE = 10;
+
+// SLA thresholds (in hours) for time spent in each claim state.
+const SLA_THRESHOLDS_HOURS: Record<ClaimStatus, number> = {
+  pending: 48,
+  approved: 24,
+  rejected: 24,
+  paid: 72,
+};
 
 async function fetchClaims(
   filters: ClaimsFilters,
@@ -112,6 +121,32 @@ function formatCountdown(deadline: string): string {
   return `${hours}h ${minutes}m`;
 }
 
+function timeInStateHours(claim: Claim): number | null {
+  if (!claim.statusChangedAt) return null;
+  const changedAt = new Date(claim.statusChangedAt).getTime();
+  if (Number.isNaN(changedAt)) return null;
+  return Math.max(0, (Date.now() - changedAt) / 3_600_000);
+}
+
+function isSlaBreached(claim: Claim): boolean {
+  const hours = timeInStateHours(claim);
+  if (hours === null) return false;
+  return hours > SLA_THRESHOLDS_HOURS[claim.status];
+}
+
+function formatTimeInState(claim: Claim): string {
+  const hours = timeInStateHours(claim);
+  if (hours === null) return '—';
+  if (hours < 1) return `${Math.round(hours * 60)}m`;
+  const wholeHours = Math.floor(hours);
+  const minutes = Math.round((hours - wholeHours) * 60);
+  if (wholeHours >= 24) {
+    const days = Math.floor(wholeHours / 24);
+    return `${days}d ${wholeHours % 24}h`;
+  }
+  return `${wholeHours}h ${minutes}m`;
+}
+
 export function ClaimsBoard() {
   const [status, setStatus] = useState<ClaimStatus | 'all'>('all');
   const [severity, setSeverity] = useState<ClaimSeverity | 'all'>('all');
@@ -130,6 +165,10 @@ export function ClaimsBoard() {
     useClaims(filters);
 
   const claims = data?.claims ?? [];
+  const breachedClaims = useMemo(
+    () => claims.filter(isSlaBreached),
+    [claims],
+  );
 
   const handleFilterChange = (fn: () => void) => {
     fn();
@@ -138,6 +177,18 @@ export function ClaimsBoard() {
 
   return (
     <div className="space-y-4">
+      {breachedClaims.length > 0 && (
+        <div
+          role="alert"
+          className="rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive"
+        >
+          <span className="font-medium">SLA alert:</span>{' '}
+          {breachedClaims.length} claim{breachedClaims.length === 1 ? '' : 's'}{' '}
+          exceeded the SLA threshold for their current state:{' '}
+          {breachedClaims.map((c) => c.id).join(', ')}.
+        </div>
+      )}
+
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
         <Input
           placeholder="Search by claim ID or policy ID"
@@ -203,30 +254,50 @@ export function ClaimsBoard() {
               <TableHead>Policy type</TableHead>
               <TableHead>Amount</TableHead>
               <TableHead>Status</TableHead>
+              <TableHead>Time in state</TableHead>
               <TableHead>Quorum</TableHead>
               <TableHead>Deadline</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
-            {claims.map((claim) => (
-              <TableRow key={claim.id}>
-                <TableCell className="font-mono text-xs">{claim.id}</TableCell>
-                <TableCell>{claim.policyType}</TableCell>
-                <TableCell>{claim.amount.toLocaleString()}</TableCell>
-                <TableCell>
-                  <Badge className={STATUS_VARIANTS[claim.status]}>
-                    {claim.status}
-                  </Badge>
-                </TableCell>
-                <TableCell className="min-w-[120px]">
-                  <Progress value={quorumPercent(claim)} />
-                  <span className="text-xs text-muted-foreground">
-                    {claim.votesFor + claim.votesAgainst}/{claim.quorum}
-                  </span>
-                </TableCell>
-                <TableCell>{formatCountdown(claim.deadline)}</TableCell>
-              </TableRow>
-            ))}
+            {claims.map((claim) => {
+              const breached = isSlaBreached(claim);
+              return (
+                <TableRow key={claim.id}>
+                  <TableCell className="font-mono text-xs">{claim.id}</TableCell>
+                  <TableCell>{claim.policyType}</TableCell>
+                  <TableCell>{claim.amount.toLocaleString()}</TableCell>
+                  <TableCell>
+                    <Badge className={STATUS_VARIANTS[claim.status]}>
+                      {claim.status}
+                    </Badge>
+                  </TableCell>
+                  <TableCell>
+                    <span
+                      className={
+                        breached
+                          ? 'font-medium text-destructive'
+                          : 'text-muted-foreground'
+                      }
+                    >
+                      {formatTimeInState(claim)}
+                    </span>
+                    {breached && (
+                      <Badge className="ml-2 bg-red-100 text-red-800">
+                        SLA breached
+                      </Badge>
+                    )}
+                  </TableCell>
+                  <TableCell className="min-w-[120px]">
+                    <Progress value={quorumPercent(claim)} />
+                    <span className="text-xs text-muted-foreground">
+                      {claim.votesFor + claim.votesAgainst}/{claim.quorum}
+                    </span>
+                  </TableCell>
+                  <TableCell>{formatCountdown(claim.deadline)}</TableCell>
+                </TableRow>
+              );
+            })}
           </TableBody>
         </Table>
       )}
