@@ -8,6 +8,7 @@ export interface EvidenceFile {
   type: string;
   cid: string;
   hash: string;
+  lastModified?: number;
 }
 
 interface EvidenceStepProps {
@@ -20,6 +21,14 @@ interface UploadResponse {
   cid?: string;
   hash?: string;
   IpfsHash?: string;
+}
+
+const MAX_DOCUMENT_AGE_DAYS = 90;
+const MS_PER_DAY = 24 * 60 * 60 * 1000;
+
+function isExpiredDocument(file: EvidenceFile, now: number = Date.now()): boolean {
+  if (typeof file.lastModified !== 'number') return false;
+  return now - file.lastModified > MAX_DOCUMENT_AGE_DAYS * MS_PER_DAY;
 }
 
 async function sha256Hex(file: File): Promise<string> {
@@ -68,6 +77,7 @@ export default function EvidenceStep({
             type: file.type,
             cid,
             hash: data.hash ?? hash,
+            lastModified: file.lastModified,
           });
         }
         onChange([...files, ...uploaded]);
@@ -84,6 +94,8 @@ export default function EvidenceStep({
   const removeFile = (cid: string) => {
     onChange(files.filter((f) => f.cid !== cid));
   };
+
+  const expiredFiles = files.filter((f) => isExpiredDocument(f));
 
   return (
     <div className="space-y-4">
@@ -115,24 +127,48 @@ export default function EvidenceStep({
 
       {error && <p className="text-sm text-red-600">{error}</p>}
 
+      {expiredFiles.length > 0 && (
+        <div
+          role="alert"
+          className="rounded-md border border-yellow-300 bg-yellow-50 p-3 text-sm text-yellow-800"
+        >
+          <p className="font-medium">
+            Some supporting documents are older than {MAX_DOCUMENT_AGE_DAYS} days.
+          </p>
+          <p>
+            Documents such as medical reports must be dated within the last{' '}
+            {MAX_DOCUMENT_AGE_DAYS} days at time of submission. Please review:{' '}
+            {expiredFiles.map((f) => f.name).join(', ')}.
+          </p>
+        </div>
+      )}
+
       {files.length > 0 && (
         <ul className="divide-y divide-gray-200 rounded-lg border border-gray-200">
-          {files.map((file) => (
-            <li key={file.cid} className="flex items-start justify-between gap-4 p-3">
-              <div className="min-w-0">
-                <p className="truncate text-sm font-medium">{file.name}</p>
-                <p className="truncate text-xs text-gray-500">CID: {file.cid}</p>
-                <p className="truncate text-xs text-gray-500">Hash: {file.hash}</p>
-              </div>
-              <button
-                type="button"
-                onClick={() => removeFile(file.cid)}
-                className="text-sm text-red-600 hover:underline"
-              >
-                Remove
-              </button>
-            </li>
-          ))}
+          {files.map((file) => {
+            const expired = isExpiredDocument(file);
+            return (
+              <li key={file.cid} className="flex items-start justify-between gap-4 p-3">
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-medium">{file.name}</p>
+                  <p className="truncate text-xs text-gray-500">CID: {file.cid}</p>
+                  <p className="truncate text-xs text-gray-500">Hash: {file.hash}</p>
+                  {expired && (
+                    <p className="text-xs text-yellow-700">
+                      Older than {MAX_DOCUMENT_AGE_DAYS} days
+                    </p>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => removeFile(file.cid)}
+                  className="text-sm text-red-600 hover:underline"
+                >
+                  Remove
+                </button>
+              </li>
+            );
+          })}
         </ul>
       )}
     </div>

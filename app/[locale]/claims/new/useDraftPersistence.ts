@@ -16,6 +16,34 @@ const EMPTY_DRAFT: ClaimDraft = {
 
 const STORAGE_PREFIX = 'claim-draft:';
 
+/** Supporting documents older than this many days trigger a warning. */
+export const DOCUMENT_EXPIRY_DAYS = 90;
+
+const MS_PER_DAY = 24 * 60 * 60 * 1000;
+
+/**
+ * Returns true when a supporting document's last-modified date is older than
+ * `DOCUMENT_EXPIRY_DAYS` at the time of submission.
+ */
+export function isDocumentExpired(
+  lastModified: number,
+  now: number = Date.now(),
+): boolean {
+  if (!Number.isFinite(lastModified) || lastModified <= 0) return false;
+  return now - lastModified > DOCUMENT_EXPIRY_DAYS * MS_PER_DAY;
+}
+
+/**
+ * Returns the subset of files that are older than the expiry window so the
+ * wizard can warn the user before submitting.
+ */
+export function getExpiredDocuments(
+  files: Array<{ name: string; lastModified: number }>,
+  now: number = Date.now(),
+): Array<{ name: string; lastModified: number }> {
+  return files.filter((file) => isDocumentExpired(file.lastModified, now));
+}
+
 function storageKey(key: string): string {
   return `${STORAGE_PREFIX}${key}`;
 }

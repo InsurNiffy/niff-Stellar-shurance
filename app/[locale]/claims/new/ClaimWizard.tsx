@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 const DRAFT_KEY = 'claim-wizard-draft';
+const EVIDENCE_MAX_AGE_DAYS = 90;
+const MS_PER_DAY = 24 * 60 * 60 * 1000;
 
 const STEPS = ['Amount', 'Details', 'Evidence', 'Narrative', 'Review'] as const;
 type Step = (typeof STEPS)[number];
@@ -20,6 +22,7 @@ interface EvidenceItem {
   cid: string;
   hash: string;
   size: number;
+  lastModified?: number;
 }
 
 const EMPTY_DRAFT: DraftText = {
@@ -79,6 +82,11 @@ async function sha256Hex(file: File): Promise<string> {
     .join('');
 }
 
+function isEvidenceExpired(item: EvidenceItem, now: number = Date.now()): boolean {
+  if (!item.lastModified) return false;
+  return now - item.lastModified > EVIDENCE_MAX_AGE_DAYS * MS_PER_DAY;
+}
+
 export default function ClaimWizard() {
   const { draft, update, clear, restored } = useDraftPersistence();
   const [stepIndex, setStepIndex] = useState(0);
@@ -92,6 +100,11 @@ export default function ClaimWizard() {
   const submittingRef = useRef(false);
 
   const step: Step = STEPS[stepIndex];
+
+  const expiredEvidence = useMemo(
+    () => evidence.filter((item) => isEvidenceExpired(item)),
+    [evidence],
+  );
 
   const canAdvance = useMemo(() => {
     switch (step) {
@@ -126,6 +139,7 @@ export default function ClaimWizard() {
           cid: data.cid ?? '',
           hash: data.hash ?? hash,
           size: file.size,
+          lastModified: file.lastModified,
         });
       }
       setEvidence((prev) => [...prev, ...uploaded]);
@@ -265,12 +279,28 @@ export default function ClaimWizard() {
               disabled={uploading}
               className="block w-full text-sm"
             />
-            {uploading && <p className="text-sm text-gray-500">Uploading…</p>}
+            {uploading && <p className="text-sm text-gray-600">Uploading…</p>}
             {uploadError && <p className="text-sm text-red-600">{uploadError}</p>}
-            <ul className="space-y-1">
+            {expiredEvidence.length > 0 && (
+              <p className="text-sm text-amber-600">
+                Warning: {expiredEvidence.length} supporting document
+                {expiredEvidence.length > 1 ? 's are' : ' is'} older than{' '}
+                {EVIDENCE_MAX_AGE_DAYS} days. Please confirm the document is still
+                valid before submitting.
+              </p>
+            )}
+            <ul className="space-y-2">
               {evidence.map((item) => (
-                <li key={item.cid} className="flex items-center justify-between text-sm">
-                  <span>{item.name}</span>
+                <li
+                  key={item.cid || item.hash}
+                  className="flex items-center justify-between rounded border px-3 py-2 text-sm"
+                >
+                  <span>
+                    {item.name}
+                    {isEvidenceExpired(item) && (
+                      <span className="ml-2 text-amber-600">(older than {EVIDENCE_MAX_AGE_DAYS} days)</span>
+                    )}
+                  </span>
                   <button
                     type="button"
                     onClick={() => removeEvidence(item.cid)}
@@ -302,12 +332,17 @@ export default function ClaimWizard() {
             <p>Policy: {draft.policyId}</p>
             <p>Incident date: {draft.incidentDate}</p>
             <p>Evidence files: {evidence.length}</p>
-            <p>Narrative: {draft.narrative}</p>
+            {expiredEvidence.length > 0 && (
+              <p className="text-amber-600">
+                Warning: {expiredEvidence.length} supporting document
+                {expiredEvidence.length > 1 ? 's are' : ' is'} older than{' '}
+                {EVIDENCE_MAX_AGE_DAYS} days at time of submission.
+              </p>
+            )}
+            {submitError && <p className="text-red-600">{submitError}</p>}
           </div>
         )}
       </div>
-
-      {submitError && <p className="mt-4 text-sm text-red-600">{submitError}</p>}
 
       <div className="mt-6 flex justify-between">
         <button
@@ -322,7 +357,7 @@ export default function ClaimWizard() {
           <button
             type="button"
             onClick={() => setStepIndex((i) => Math.min(STEPS.length - 1, i + 1))}
-            disabled={!canAdvance || submitting}
+            disabled={!canAdvance || uploading}
             className="rounded bg-blue-600 px-4 py-2 text-sm text-white disabled:opacity-50"
           >
             Next
@@ -334,7 +369,7 @@ export default function ClaimWizard() {
             disabled={submitting}
             className="rounded bg-blue-600 px-4 py-2 text-sm text-white disabled:opacity-50"
           >
-            {submitting ? 'Submitting…' : 'Submit'}
+            {submitting ? 'Submitting…' : 'Submit claim'}
           </button>
         )}
       </div>
