@@ -41,9 +41,18 @@ const ASYNC_EXPORT_THRESHOLD = 10000;
 const GRAFANA_DASHBOARD_URL =
   process.env.NEXT_PUBLIC_GRAFANA_DASHBOARD_URL ?? 'https://grafana.example.com/d/observability';
 
+function escapeCsvValue(value: string): string {
+  if (/[",\n\r]/.test(value)) {
+    return `"${value.replace(/"/g, '""')}"`;
+  }
+  return value;
+}
+
 export default function AdminAuditPage() {
   const [actionFilter, setActionFilter] = useState<AuditAction | 'all'>('all');
   const [actorFilter, setActorFilter] = useState('');
+  const [startDate, setStartDate] = useState('');
+  const [endDate, setEndDate] = useState('');
   const [page, setPage] = useState(1);
   const [exportJob, setExportJob] = useState<ExportJob | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
@@ -51,12 +60,22 @@ export default function AdminAuditPage() {
 
   const filtered = useMemo(() => {
     const actor = actorFilter.trim().toLowerCase();
+    const start = startDate ? new Date(`${startDate}T00:00:00`).getTime() : null;
+    const end = endDate ? new Date(`${endDate}T23:59:59.999`).getTime() : null;
     return AUDIT_LOG.filter((entry) => {
       const matchesAction = actionFilter === 'all' || entry.action === actionFilter;
       const matchesActor = actor === '' || entry.actor.toLowerCase().includes(actor);
-      return matchesAction && matchesActor;
+      const ts = new Date(entry.timestamp).getTime();
+      const matchesStart = start === null || ts >= start;
+      const matchesEnd = end === null || ts <= end;
+      return matchesAction && matchesActor && matchesStart && matchesEnd;
     });
-  }, [actionFilter, actorFilter]);
+  }, [actionFilter, actorFilter, startDate, endDate]);
+
+  const claimEntries = useMemo(
+    () => filtered.filter((entry) => entry.action === 'claim'),
+    [filtered],
+  );
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const currentPage = Math.min(page, totalPages);
@@ -70,6 +89,39 @@ export default function AdminAuditPage() {
   const handleActorChange = (value: string) => {
     setActorFilter(value);
     setPage(1);
+  };
+
+  const handleStartDateChange = (value: string) => {
+    setStartDate(value);
+    setPage(1);
+  };
+
+  const handleEndDateChange = (value: string) => {
+    setEndDate(value);
+    setPage(1);
+  };
+
+  const handleExportClaims = () => {
+    const header = ['id', 'timestamp', 'actor', 'action', 'detail'];
+    const rows = claimEntries.map((entry) => [
+      entry.id,
+      entry.timestamp,
+      entry.actor,
+      entry.action,
+      entry.detail,
+    ]);
+    const csv = [header, ...rows]
+      .map((row) => row.map((cell) => escapeCsvValue(String(cell))).join(','))
+      .join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `claims-export-${startDate || 'all'}-to-${endDate || 'all'}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
   };
 
   const handleExport = async () => {
@@ -210,6 +262,37 @@ export default function AdminAuditPage() {
               onChange={(e) => handleActorChange(e.target.value)}
             />
           </label>
+
+          <label className="flex flex-col text-sm">
+            <span className="mb-1 font-medium">Start date</span>
+            <input
+              type="date"
+              className="rounded border px-3 py-2"
+              value={startDate}
+              onChange={(e) => handleStartDateChange(e.target.value)}
+            />
+          </label>
+
+          <label className="flex flex-col text-sm">
+            <span className="mb-1 font-medium">End date</span>
+            <input
+              type="date"
+              className="rounded border px-3 py-2"
+              value={endDate}
+              onChange={(e) => handleEndDateChange(e.target.value)}
+            />
+          </label>
+
+          <div className="flex items-end">
+            <button
+              type="button"
+              className="rounded border px-3 py-2 text-sm font-medium disabled:opacity-50"
+              disabled={claimEntries.length === 0}
+              onClick={handleExportClaims}
+            >
+              Export claims CSV
+            </button>
+          </div>
         </div>
 
         <div className="overflow-x-auto rounded border">
