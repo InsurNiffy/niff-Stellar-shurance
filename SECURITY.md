@@ -1,5 +1,4 @@
 
-
 ## Initialization Replay Guard
 
 The contract's `initialize` entrypoint includes a replay guard that prevents
@@ -51,6 +50,58 @@ taking over admin control.
 See `contracts/niffyinsure/tests/admin_rotation.rs` for penetration test
 scenarios covering missing/duplicate co-signer rejection and successful
 co-signed acceptance.
+
+## API Key Rotation and Expiry Enforcement
+
+Tracking issue: #2053. All long-lived API keys must be rotated and must carry
+an enforced expiry so that a leaked key has a bounded blast radius.
+
+### Key inventory and rotation
+
+Every API key in use is inventoried below with its owner, maximum lifetime,
+and rotation cadence. Keys exceeding the maximum lifetime must be rotated
+before the next release; no key may be issued without an expiry.
+
+| Key | Owner | Max lifetime | Rotation cadence | Status |
+| --- | --- | --- | --- | --- |
+| Backend service API keys | @backend-owner | 90 days | Every 60 days | TODO |
+| Oracle submission keys | @contract-owner | 90 days | Every 60 days | TODO |
+| Webhook signing secrets | @backend-owner | 90 days | Every 60 days | TODO |
+| CI / deployment tokens | @ops-owner | 30 days | Every 21 days | TODO |
+| JWT signing secret | @backend-owner | 90 days | Every 60 days (overlapping window) | TODO |
+
+### Expiry enforcement
+
+1. **Mandatory expiry:** Every API key is issued with an explicit `expires_at`
+   timestamp no later than the maximum lifetime for its class. Keys without an
+   expiry are rejected at issuance.
+
+2. **Automatic expiry:** Requests authenticated with an expired key are
+   rejected with a clear `401`/`key_expired` error. Expiry is checked on every
+   request, not only at issuance.
+
+3. **No silent extension:** Expiry cannot be extended in place; rotation issues
+   a new key and revokes the old one.
+
+### Rotation reminders
+
+1. **Approaching-expiry reminders:** A scheduled job (the existing
+   secrets-rotation-reminders workflow) notifies the key owner when a key is
+   within 14 days of expiry, and again at 7 and 1 days.
+
+2. **Overdue escalation:** Keys past expiry are revoked automatically and the
+   owner plus @ops-owner are notified.
+
+3. **Audit trail:** Every issuance, rotation, and revocation is logged with
+   actor, timestamp, and key identifier (never the secret value).
+
+### Acceptance criteria
+
+- Inventory above is complete and every listed key has been rotated to a key
+  with an enforced expiry.
+- Expired keys are rejected on every request path.
+- Rotation reminders fire at 14/7/1 days before expiry and on overdue keys.
+- Tests cover expiry rejection and reminder scheduling.
 
 ## Mainnet Launch Readiness Checklist
 
