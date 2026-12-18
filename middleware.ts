@@ -96,12 +96,12 @@ export function middleware(request: NextRequest) {
     redirectUrl.pathname = `/${locale}${pathname === '/' ? '' : pathname}`;
     redirectUrl.search = search;
 
-    const redirectResponse = NextResponse.redirect(redirectUrl);
+    const redirectResponse = applySecurityHeaders(NextResponse.redirect(redirectUrl));
     redirectResponse.cookies.set(LOCALE_COOKIE, locale, { path: '/', sameSite: 'lax' });
     return applySecurityHeaders(redirectResponse);
   }
 
-  const response = NextResponse.next();
+  const response = applySecurityHeaders(NextResponse.next());
 
   response.cookies.set(LOCALE_COOKIE, pathnameLocale, { path: '/', sameSite: 'lax' });
 

@@ -1,6 +1,6 @@
 'use client';
 
-import { useInfiniteQuery } from '@tanstack/react-query';
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useMemo } from 'react';
 
 export type ClaimStatus =
@@ -24,6 +24,15 @@ export interface Claim {
   quorum: number;
   deadline: string;
   statusChangedAt?: string;
+}
+
+export interface ClaimNote {
+  id: string;
+  claimId: string;
+  authorId: string;
+  authorName: string;
+  body: string;
+  createdAt: string;
 }
 
 export interface ClaimsFilters {
@@ -171,4 +180,44 @@ export function useClaims(filters: ClaimsFilters) {
     claims,
     slaBreaches,
   };
+}
+
+async function fetchClaimNotes(claimId: string): Promise<ClaimNote[]> {
+  const res = await fetch(`/api/claims/${claimId}/notes`);
+  if (!res.ok) {
+    throw new Error(`Failed to load claim notes (${res.status})`);
+  }
+  return (await res.json()) as ClaimNote[];
+}
+
+export function useClaimNotes(claimId: string, enabled = true) {
+  return useQuery({
+    queryKey: ['claims', claimId, 'notes'],
+    queryFn: () => fetchClaimNotes(claimId),
+    enabled: enabled && Boolean(claimId),
+  });
+}
+
+export function useAddClaimNote(claimId: string) {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: async (body: string): Promise<ClaimNote> => {
+      const res = await fetch(`/api/claims/${claimId}/notes`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ body }),
+      });
+      if (!res.ok) {
+        throw new Error(`Failed to add claim note (${res.status})`);
+      }
+      return (await res.json()) as ClaimNote;
+    },
+    onSuccess: (note) => {
+      queryClient.setQueryData<ClaimNote[]>(
+        ['claims', claimId, 'notes'],
+        (existing) => (existing ? [...existing, note] : [note]),
+      );
+    },
+  });
 }
