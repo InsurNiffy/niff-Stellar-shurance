@@ -392,6 +392,9 @@ Step-by-step response procedures for the top 10 likely production incidents.
 <!-- handsoff-issue-1796 -->
 - #1796: C-28 Contract — Appeal mechanism: open, vote, and finalize appeal round
 
+<!-- handsoff-issue-2130 -->
+- #2130: docs: OpenAPI spec is out of sync with actual endpoints
+
 <!-- handsoff-issue-2037 -->
 - #2037: Chore — k6 load tests for claim submission endpoint (`load-tests/claim-submission.js`)
 
