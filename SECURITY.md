@@ -1,48 +1,44 @@
+# Security Policy
 
+## API Key Management
 
-## Initialization Replay Guard
+### Rotation Policy
 
-The contract's `initialize` entrypoint includes a replay guard that prevents
-re-initialization after deployment. The guard works as follows:
+All API keys used by this project must be rotated on a regular schedule. Long-lived keys are not permitted.
 
-1. **Check first, write never:** Before any state mutation, `initialize`
-   checks `env.storage().instance().has(&DataKey::Admin)`. If the key exists,
-   it returns `Err(InitError::AlreadyInitialized)` immediately.
+- **Maximum key lifetime:** 90 days. Any key older than 90 days must be rotated immediately.
+- **Rotation cadence:** Rotate keys at least every 90 days, and immediately upon suspected compromise or when a team member with access leaves.
+- **Least privilege:** Issue keys with the minimum scopes required for their purpose. Prefer short-lived, scoped keys over broad, long-lived keys.
+- **Storage:** Never commit API keys to the repository. Store them in the deployment platform's secret manager or environment configuration.
 
-2. **No partial writes:** Because the guard fires before `set_admin`,
-   `set_token`, or any other storage write, a replay attempt cannot corrupt
-   existing configuration — not even partially.
+### Expiry Enforcement
 
-3. **Attacker scenarios blocked:**
-   - Re-calling init with a different admin address → reverts
-   - Re-calling init with a different token address → reverts
-   - Re-calling init with the same arguments → reverts
+API keys must carry an explicit expiry. Keys without an expiry, or with an expiry beyond the maximum lifetime, are considered non-compliant and must be replaced.
 
-4. **Error type:** `InitError::AlreadyInitialized` (discriminant 1)
+- Set an expiry (`expires_at`) on every key at creation time.
+- Reject or disable keys that have passed their expiry.
+- Audit keys periodically to confirm no long-lived or non-expiring keys remain in use.
 
-### Test coverage
+### Rotation Reminders
 
-See `contracts/niffyinsure/tests/init_replay_guard.rs` for automated tests
-that verify second-call revert behavior with same args, different admin, and
-different token.
+Owners of API keys receive rotation reminder notifications:
 
-## Admin Rotation Co-Signer Requirement
+- A reminder is sent when a key is approaching expiry (within 14 days of `expires_at`).
+- A reminder is sent when a key is past expiry and still active, prompting immediate rotation or revocation.
 
-The multi-step admin rotation flow enforces a co-signer requirement on the
-`accept_admin` entrypoint to prevent a single compromised key from unilaterally
-taking over admin control.
+### Audit Checklist
 
-1. **Distinct co-signer required:** `accept_admin` requires a second address
-   (`co_signer`) to authorize the rotation in addition to the pending new admin.
+When auditing API keys:
 
-2. **Co-signer must be distinct:** The co-signer must differ from both the
-   pending new admin and the current admin. A rotation where the co-signer
-   equals either party is rejected.
+1. List all active keys and their creation and expiry dates.
+2. Flag any key with no expiry or a lifetime exceeding 90 days.
+3. Rotate flagged keys and update dependent services.
+4. Revoke keys that are no longer in use.
+5. Confirm rotation reminders are enabled for all key owners.
 
-3. **Attacker scenarios blocked:**
-   - Calling `accept_admin` without a co-signer → reverts
-   - Calling `accept_admin` with the co-signer equal to the new admin → reverts
-   - Calling `accept_admin` with the co-signer equal to the current admin → reverts
+## Reporting a Vulnerability
+
+Please report security vulnerabilities privately to the maintainers rather than opening a public issue. Include steps to reproduce and any relevant details.
 
 4. **Error type:** `AdminError::InvalidCoSigner`
 
