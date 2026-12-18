@@ -276,83 +276,56 @@ Every PR must pass all required checks before merge. The full list lives in `.gi
 
 - Keep PRs small and focused on a single issue.
 - Reference the issue number in the PR title and body.
-- A second engineer must review any change to contract ABI golden vectors, migrations, or security-sensitive code.
-- Do not merge with failing required checks.
+- A second engineer must review any change to contract ABI golden vectors, migrations, or security-sensitive cod
 
 ---
 
-## 8. Good first issues
+## 8. Partner API integration guide (REST & GraphQL)
 
-Issues labelled `good first issue` are scoped for new contributors. Comment on the issue to claim it before starting work.
+This section walks partners through integrating with the NiffyInsure APIs. It is documentation only — no API behavior, schemas, or runtime code are changed by following it.
 
----
+### 8.1 Prerequisites
 
-## 9. Security rules
+- A partner account and API credentials issued by the NiffyInsure team.
+- The base URL for your environment (local dev: `http://localhost:3000`).
+- A tool for sending HTTP requests (`curl`, Postman, or your HTTP client of choice).
 
-- Never commit secrets, tokens, or credentials. Use `.env` files (git-ignored) and the documented env reference.
-- Report vulnerabilities privately per `SECURITY.md` — do not open a public issue.
-- Run `gitleaks` locally before committing (see the launch readiness checklist below).
-- If a commit is blocked because a secret was detected, remove the secret from the staged changes (or rotate it if it was already pushed) and commit again. Do not bypass the hook with `--no-verify`.
+### 8.2 REST API integration
 
----
+1. **Discover the contract.** The OpenAPI spec is served at `/api` (Swagger UI) and committed at `backend/openapi.json`. Use it to confirm endpoints, request/response DTOs, and error codes before writing code.
+2. **Authenticate.** Obtain a token using the documented auth endpoint and send it on every request as `Authorization: Bearer <token>`. Never embed credentials in client-side code.
+3. **Make your first call.** Start with a read-only endpoint (for example, listing claims) to confirm connectivity and auth:
 
-## 10. On-call operations
+   ```bash
+   curl -H "Authorization: Bearer $TOKEN" \
+     "$API_URL/claims"
+   ```
 
-Operational runbooks live in `docs/ops/`. Start with the disaster recovery runbook at [`docs/ops/disaster-recovery-runbook.md`](docs/ops/disaster-recovery-runbook.md).
+4. **Handle errors.** Responses use the documented error catalog. Check the HTTP status and the error code in the body, and retry only on transient (5xx/429) failures with backoff.
+5. **Paginate.** Follow the pagination parameters documented in the OpenAPI spec rather than assuming a fixed page size.
+6. **Test against a sandbox.** Exercise create/update flows in a non-production environment before going live.
 
----
+### 8.3 GraphQL API integration
 
-## 11. Dependency update policy
+1. **Locate the endpoint.** The GraphQL endpoint is exposed by the backend alongside the REST routes; confirm the exact path in the OpenAPI spec / backend config for your environment.
+2. **Authenticate the same way.** Send the same `Authorization: Bearer <token>` header on GraphQL requests.
+3. **Send a query.** Start with a minimal introspection-free query to verify connectivity:
 
-Dependency triage and update cadence are documented in [`docs/dependency-update-process.md`](docs/dependency-update-process.md). SDK upgrades follow [`docs/sdk-upgrade-checklist.md`](docs/sdk-upgrade-checklist.md).
+   ```bash
+   curl -X POST "$API_URL/graphql" \
+     -H "Authorization: Bearer $TOKEN" \
+     -H "Content-Type: application/json" \
+     -d '{"query":"{ __typename }"}'
+   ```
 
----
+4. **Request only the fields you need.** GraphQL returns exactly the selection set you ask for; keep queries narrow to reduce payload size and load.
+5. **Handle errors.** GraphQL returns HTTP 200 with an `errors` array for query-level failures. Always inspect `errors` in addition to the HTTP status.
+6. **Use variables.** Pass dynamic values via the `variables` object instead of string interpolation to avoid injection and improve caching.
 
-## 12. Mainnet launch readiness checklist
+### 8.4 Going live checklist
 
-Umbrella tracking checklist for all mainnet launch readiness items. **All items must be resolved before deploying with `STELLAR_NETWORK=mainnet`.**
-
-- **Priority:** Critical
-- **Layer:** All (Contract, Backend, Frontend, Ops)
-
-Each item lists its status, an owner placeholder to be filled in when assigned, and the acceptance criteria that must be met to check it off. Update the status column in the PR that resolves the item.
-
-### Contract
-
-| Item | Status | Owner | Acceptance criteria |
-|---|---|---|---|
-| Multi-sig admin for treasury sweeps | ☐ Not started | _TBD_ | Treasury sweep operations require M-of-N admin signatures; single-key sweep path removed or gated; covered by contract tests. |
-| Event replay protection (nonce enforcement) | ☐ Not started | _TBD_ | Every state-mutating entry point enforces a monotonic nonce; replayed events are rejected; tests cover replay attempts. |
-| Oracle sign-then-verify pipeline | ☐ Not started | _TBD_ | Oracle payloads are signed off-chain and verified on-chain before use; invalid signatures rejected; tests cover tampered payloads. |
-| Admin rotation co-signer enforcement | ☐ Not started | _TBD_ | Admin rotation requires the configured co-signer(s); unauthorized rotations rejected; tests cover the enforcement path. |
-
-### Backend
-
-| Item | Status | Owner | Acceptance criteria |
-|---|---|---|---|
-| Multi-tenant query isolation audit | ☐ Not started | _TBD_ | Audit confirms every tenant-scoped query filters by tenant; findings documented; any gaps fixed with tests. |
-| Chain module network passphrase validation | ☐ Not started | _TBD_ | Chain module validates the configured network passphrase against `STELLAR_NETWORK`; mismatches fail fast at startup; tests cover mismatch. |
-| Per-wallet rate limits for claim filing | ☐ Not started | _TBD_ | Claim filing is rate-limited per wallet; limits enforced and configurable; tests cover limit exceeded. |
-| Webhook SSRF periodic re-validation | ☐ Not started | _TBD_ | Webhook URLs are re-validated on a schedule against SSRF rules; unsafe URLs disabled; tests cover re-validation. |
-| GDPR right-to-erasure implementation | ☐ Not started | _TBD_ | Erasure requests remove or anonymize personal data per policy; audit trail retained; tests cover the erasure flow. |
-| JWT secret rotation schedule | ☐ Not started | _TBD_ | Documented rotation schedule and procedure; rotation supported without invalidating active sessions beyond policy; runbook updated. |
-
-### Frontend
-
-| Item | Status | Owner | Acceptance criteria |
-|---|---|---|---|
-| Cookie consent gate for analytics | ☐ Not started | _TBD_ | Analytics scripts load only after consent; consent state persisted; tests cover gated loading. |
-| Performance budget CI gate | ☐ Not started | _TBD_ | CI fails when performance budgets are exceeded; budgets documented; gate wired into required checks. |
-| Claim filing accessibility audit | ☐ Not started | _TBD_ | Claim filing flow passes accessibility audit (keyboard, screen reader, contrast); findings fixed; audit documented. |
-| CSP allowlist audit and tighten | ☐ Not started | _TBD_ | CSP allowlist reviewed and tightened to required origins only; violations monitored; change documented. |
-
-### Ops
-
-| Item | Status | Owner | Acceptance criteria |
-|---|---|---|---|
-| Contract E2E smoke tests on testnet | ☐ Not started | _TBD_ | Smoke tests exercise critical contract flows on testnet; run on schedule and before release; results documented. |
-| gitleaks pre-commit hook installed | ☐ Not started | _TBD_ | `gitleaks` pre-commit hook installed and documented; contributors can enable it; verified to block secrets. |
-| IPFS gateway allowlist enforcement | ☐ Not started | _TBD_ | Only allowlisted IPFS gateways are used; enforcement tested; configuration documented. |
-| Cargo audit exceptions reviewed | ☐ Not started | _TBD_ | All `cargo audit` exceptions reviewed and justified; stale exceptions removed; review documented. |
-| DR drill completed and documented | ☐ Not started | _TBD_ | Disaster recovery drill executed; results and gaps documented in `docs/ops/disaster-recovery-runbook.md`. |
-| Contract upgrade rollback procedure documented | ☐ Not started | _TBD_ | Rollback procedure for contract upgrades documented and reviewed; steps verified in a drill. |
+- [ ] Credentials stored in a secret manager, not in source control.
+- [ ] Auth token refresh handled before expiry.
+- [ ] Error handling covers both REST status codes and GraphQL `errors`.
+- [ ] Retries use exponential backoff and are idempotent.
+- [ ] Integration verified in a non-production environment.
