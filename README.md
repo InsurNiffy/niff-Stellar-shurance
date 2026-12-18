@@ -154,3 +154,6 @@ for status, owners, and acceptance criteria. **Priority: Critical — Layer: All
 
 <!-- handsoff-issue-2060 -->
 - #2060: feat: multi-sig wallet support for enterprise policy approvals
+
+<!-- handsoff-issue-2061 -->
+- #2061: security: add SSRF protection to document upload URL handler
