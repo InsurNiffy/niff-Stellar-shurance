@@ -44,7 +44,9 @@ function readDraft(key: string): ClaimDraft {
 export function useDraftPersistence(key: string) {
   const [draft, setDraft] = useState<ClaimDraft>(EMPTY_DRAFT);
   const [hydrated, setHydrated] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const submittingRef = useRef(false);
 
   useEffect(() => {
     setDraft(readDraft(key));
@@ -84,5 +86,22 @@ export function useDraftPersistence(key: string) {
     }
   }, [key]);
 
-  return { draft, updateField, clearDraft, hydrated };
+  /**
+   * Guards the claim submit path against double-clicks: a second call while a
+   * submission is already pending is ignored, and `submitting` is exposed so
+   * the Submit control can be disabled for clear UI feedback.
+   */
+  const submitClaim = useCallback(async (submit: () => Promise<void>) => {
+    if (submittingRef.current) return;
+    submittingRef.current = true;
+    setSubmitting(true);
+    try {
+      await submit();
+    } finally {
+      submittingRef.current = false;
+      setSubmitting(false);
+    }
+  }, []);
+
+  return { draft, updateField, clearDraft, hydrated, submitting, submitClaim };
 }

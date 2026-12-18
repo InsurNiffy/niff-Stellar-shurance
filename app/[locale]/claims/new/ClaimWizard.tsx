@@ -89,6 +89,7 @@ export default function ClaimWizard() {
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [txHash, setTxHash] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const submittingRef = useRef(false);
 
   const step: Step = STEPS[stepIndex];
 
@@ -141,6 +142,8 @@ export default function ClaimWizard() {
   }, []);
 
   const handleSubmit = useCallback(async () => {
+    if (submittingRef.current) return;
+    submittingRef.current = true;
     setSubmitting(true);
     setSubmitError(null);
     try {
@@ -172,6 +175,7 @@ export default function ClaimWizard() {
     } catch (err) {
       setSubmitError(err instanceof Error ? err.message : 'Submission failed');
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
   }, [draft, evidence, clear]);
@@ -259,19 +263,18 @@ export default function ClaimWizard() {
               multiple
               onChange={(e) => handleFiles(e.target.files)}
               disabled={uploading}
+              className="block w-full text-sm"
             />
-            {uploading && <p className="text-sm text-gray-500">Uploading to IPFS…</p>}
+            {uploading && <p className="text-sm text-gray-500">Uploading…</p>}
             {uploadError && <p className="text-sm text-red-600">{uploadError}</p>}
-            <ul className="space-y-2">
+            <ul className="space-y-1">
               {evidence.map((item) => (
-                <li key={item.cid} className="rounded border p-3 text-sm">
-                  <div className="font-medium">{item.name}</div>
-                  <div className="break-all text-gray-600">CID: {item.cid}</div>
-                  <div className="break-all text-gray-600">Hash: {item.hash}</div>
+                <li key={item.cid} className="flex items-center justify-between text-sm">
+                  <span>{item.name}</span>
                   <button
                     type="button"
                     onClick={() => removeEvidence(item.cid)}
-                    className="mt-1 text-xs text-red-600"
+                    className="text-red-600"
                   >
                     Remove
                   </button>
@@ -294,36 +297,17 @@ export default function ClaimWizard() {
         )}
 
         {step === 'Review' && (
-          <div className="space-y-3 text-sm">
-            <div>
-              <span className="font-medium">Amount:</span> {draft.amount}
-            </div>
-            <div>
-              <span className="font-medium">Policy ID:</span> {draft.policyId}
-            </div>
-            <div>
-              <span className="font-medium">Incident date:</span> {draft.incidentDate}
-            </div>
-            <div>
-              <span className="font-medium">Details:</span> {draft.details}
-            </div>
-            <div>
-              <span className="font-medium">Narrative:</span> {draft.narrative}
-            </div>
-            <div>
-              <span className="font-medium">Evidence:</span>
-              <ul className="mt-1 space-y-1">
-                {evidence.map((item) => (
-                  <li key={item.cid} className="break-all text-gray-600">
-                    {item.name} — CID {item.cid} — hash {item.hash}
-                  </li>
-                ))}
-              </ul>
-            </div>
-            {submitError && <p className="text-red-600">{submitError}</p>}
+          <div className="space-y-2 text-sm">
+            <p>Amount: {draft.amount}</p>
+            <p>Policy: {draft.policyId}</p>
+            <p>Incident date: {draft.incidentDate}</p>
+            <p>Evidence files: {evidence.length}</p>
+            <p>Narrative: {draft.narrative}</p>
           </div>
         )}
       </div>
+
+      {submitError && <p className="mt-4 text-sm text-red-600">{submitError}</p>}
 
       <div className="mt-6 flex justify-between">
         <button
@@ -334,23 +318,23 @@ export default function ClaimWizard() {
         >
           Back
         </button>
-        {step === 'Review' ? (
+        {stepIndex < STEPS.length - 1 ? (
+          <button
+            type="button"
+            onClick={() => setStepIndex((i) => Math.min(STEPS.length - 1, i + 1))}
+            disabled={!canAdvance || submitting}
+            className="rounded bg-blue-600 px-4 py-2 text-sm text-white disabled:opacity-50"
+          >
+            Next
+          </button>
+        ) : (
           <button
             type="button"
             onClick={handleSubmit}
             disabled={submitting}
             className="rounded bg-blue-600 px-4 py-2 text-sm text-white disabled:opacity-50"
           >
-            {submitting ? 'Signing…' : 'Sign & submit'}
-          </button>
-        ) : (
-          <button
-            type="button"
-            onClick={() => setStepIndex((i) => Math.min(STEPS.length - 1, i + 1))}
-            disabled={!canAdvance}
-            className="rounded bg-blue-600 px-4 py-2 text-sm text-white disabled:opacity-50"
-          >
-            Next
+            {submitting ? 'Submitting…' : 'Submit'}
           </button>
         )}
       </div>
