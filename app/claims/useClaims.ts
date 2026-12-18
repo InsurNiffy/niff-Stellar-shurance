@@ -23,6 +23,7 @@ export interface Claim {
   votesAgainst: number;
   quorum: number;
   deadline: string;
+  statusChangedAt?: string;
 }
 
 export interface ClaimsFilters {
@@ -36,7 +37,23 @@ export interface ClaimsPage {
   nextCursor: string | null;
 }
 
+export interface ClaimSlaInfo {
+  claimId: string;
+  status: ClaimStatus;
+  timeInStateMs: number;
+  thresholdMs: number;
+  breached: boolean;
+}
+
 const PAGE_SIZE = 20;
+
+const SLA_THRESHOLDS_MS: Record<ClaimStatus, number> = {
+  pending: 48 * 60 * 60 * 1000,
+  approved: 24 * 60 * 60 * 1000,
+  rejected: 24 * 60 * 60 * 1000,
+  paid: 24 * 60 * 60 * 1000,
+  expired: 24 * 60 * 60 * 1000,
+};
 
 async function fetchClaims(
   filters: ClaimsFilters,
@@ -56,6 +73,19 @@ async function fetchClaims(
   return (await res.json()) as ClaimsPage;
 }
 
+export function getClaimSlaInfo(claim: Claim, now: number = Date.now()): ClaimSlaInfo {
+  const thresholdMs = SLA_THRESHOLDS_MS[claim.status];
+  const since = claim.statusChangedAt ? Date.parse(claim.statusChangedAt) : NaN;
+  const timeInStateMs = Number.isNaN(since) ? 0 : Math.max(0, now - since);
+  return {
+    claimId: claim.id,
+    status: claim.status,
+    timeInStateMs,
+    thresholdMs,
+    breached: timeInStateMs > thresholdMs,
+  };
+}
+
 export function useClaims(filters: ClaimsFilters) {
   const query = useInfiniteQuery({
     queryKey: ['claims', filters],
@@ -69,8 +99,16 @@ export function useClaims(filters: ClaimsFilters) {
     [query.data],
   );
 
+  const slaBreaches = useMemo(() => {
+    const now = Date.now();
+    return claims
+      .map((claim) => getClaimSlaInfo(claim, now))
+      .filter((info) => info.breached);
+  }, [claims]);
+
   return {
     ...query,
     claims,
+    slaBreaches,
   };
 }
