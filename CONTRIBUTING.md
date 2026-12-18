@@ -282,82 +282,218 @@ Every PR must pass all required checks before merge. The full list lives in `.gi
 
 ## 8. Production incident runbook
 
-Step-by-step response procedures for the ten most likely production incidents. When an incident is declared, assign an incident commander, open a shared incident channel, and record a timeline of actions taken.
+This runbook covers the top 10 most likely production incidents. For each incident, follow the steps in order. Always start by acknowledging the alert and posting a status update in the incident channel so responders and stakeholders know who is on point.
 
-### 1. API is down or returning 5xx errors
+### General first response (all incidents)
 
-1. Check the health endpoint and recent deploy history to confirm the outage window.
-2. Inspect backend logs and the `Backend CI` / deploy workflow for failed rollouts.
-3. If a recent deploy is the cause, roll back to the last known-good release.
-4. Verify database and Redis connectivity (`docker compose ps`, connection pool metrics).
-5. Confirm recovery via the health endpoint and error-rate dashboards, then post a status update.
+1. Acknowledge the alert and claim incident command in the incident channel.
+2. Post a brief status: what is affected, when it started, and who is investigating.
+3. Check the dashboards and recent deploys (`git log`, CI/CD deploy history) for a likely trigger.
+4. Mitigate first (rollback, feature flag, scale, failover), then investigate root cause.
+5. Record a timeline and open a follow-up issue for the postmortem.
 
-### 2. Database is unreachable or connection pool exhausted
+### 1. API is down or returning 5xx
 
-1. Check PostgreSQL availability and active connection counts.
-2. Identify long-running or runaway queries and terminate them if safe.
-3. Restart the backend pods/processes to release leaked connections.
-4. If migrations are implicated, verify `migration_lock.toml` and applied migration state.
-5. Confirm connections recover and monitor pool saturation for 15 minutes.
+1. Confirm the outage via health checks and the API error-rate dashboard.
+2. Check the backend pod/container status and recent restarts (`kubectl get pods`, `docker compose ps`).
+3. Inspect logs for crash loops, OOM kills, or unhandled exceptions.
+4. If a recent deploy correlates with the outage, roll back to the last known-good release.
+5. If the database or Redis is unreachable, follow incidents 2 and 3.
+6. Verify recovery with synthetic checks and close the incident once error rates normalize.
 
-### 3. Redis is down or evicting keys
+### 2. Database unavailable or connection pool exhausted
 
-1. Check Redis availability and memory usage.
-2. Confirm whether eviction policy or maxmemory is causing key loss.
-3. Restart Redis if unresponsive; restore from the latest snapshot if data loss is unacceptable.
-4. Verify rate limiting, caching, and session features recover.
+1. Check PostgreSQL availability and connection count; look for long-running or idle-in-transaction queries.
+2. Kill runaway queries and identify the offending service or endpoint.
+3. If the pool is exhausted, restart the affected backend instances to release connections.
+4. If the primary is unhealthy, promote the standby/failover and update `DATABASE_URL` if required.
+5. Confirm migrations are not running unexpectedly and that disk space is available.
+6. Verify writes and reads recover before closing the incident.
+
+### 3. Redis unavailable or cache failures
+
+1. Check Redis health and memory usage (`INFO memory`, eviction stats).
+2. If memory is exhausted, identify large keys and expire or evict them safely.
+3. Restart Redis if it is unresponsive; confirm the backend reconnects.
+4. If rate limiting or sessions depend on Redis, monitor for auth and throttling errors until stable.
+5. Verify cache-dependent endpoints recover and close the incident.
 
 ### 4. Elevated authentication or authorization failures
 
-1. Check `JWT_SECRET`, `ADMIN_TOKEN`, and clock skew across services.
-2. Review recent config or secret rotations.
-3. Roll back the offending config change or re-issue tokens as needed.
-4. Confirm login success rates return to baseline.
+1. Check error rates for login, token refresh, and admin endpoints.
+2. Verify `JWT_SECRET`, `ADMIN_TOKEN`, and related secrets have not changed or expired.
+3. Check for clock skew between services that could invalidate tokens.
+4. If a bad deploy changed auth logic, roll back immediately.
+5. Review audit logs for suspicious activity and rotate credentials if compromise is suspected.
+6. Confirm successful logins and admin access before closing.
 
-### 5. Contract call failures or Soroban RPC errors
+### 5. Payment or claim-processing failures
 
-1. Check Soroban RPC availability and network status.
-2. Verify the deployed contract WASM hash matches the expected release artifact.
-3. Inspect `backend/src/soroban/golden-vectors.json` drift and recent contract deploys.
-4. If a bad contract deploy is the cause, follow the contract rollback procedure.
-5. Confirm claim and policy transactions succeed end-to-end.
+1. Identify the failing stage (submission, validation, payout, or contract call).
+2. Check backend logs and the Soroban/RPC status for contract call errors.
+3. Verify the contract WASM version and golden vectors match the deployed contract.
+4. If a contract or backend deploy caused the failure, roll back to the last known-good version.
+5. Replay or retry failed jobs only after confirming idempotency.
+6. Reconcile affected claims and notify affected users if payouts were delayed.
 
-### 6. Event indexer lag or missed events
+### 6. Smart contract / Soroban RPC errors
 
-1. Check indexer cursor position against the latest ledger.
-2. Inspect `backend/src/events/events.schema.ts` for schema/version mismatches.
-3. Restart the indexer and replay from the last confirmed cursor.
-4. Verify event counts and claim state reconcile with on-chain data.
+1. Check Soroban RPC availability and latency.
+2. Confirm the deployed contract ID and WASM hash match the release artifact.
+3. Inspect transaction failures for out-of-gas, auth, or simulation errors.
+4. If RPC is degraded, fail over to a backup RPC endpoint if configured.
+5. If a contract bug is confirmed, pause affected operations via the admin controls and prepare a fix.
+6. Verify contract calls succeed before resuming normal operations.
 
 ### 7. Frontend outage or blank page
 
-1. Check the frontend deploy status and CDN/hosting health.
-2. Verify `NEXT_PUBLIC_API_URL` and other build-time env vars are set correctly.
-3. Roll back to the previous frontend release if a bad build is suspected.
-4. Confirm the app loads and key pages render in a smoke test.
+1. Check the frontend hosting/CDN status and recent deployments.
+2. Verify `NEXT_PUBLIC_API_URL` and other build-time env vars are correct for the environment.
+3. Inspect browser console and server logs for build or runtime errors.
+4. If a recent deploy caused the issue, roll back to the previous deployment.
+5. Purge the CDN cache if stale assets are being served.
+6. Confirm key pages load and API calls succeed before closing.
 
-### 8. Failed or stuck database migration
+### 8. High latency or degraded performance
 
-1. Identify the migration and whether it partially applied.
-2. Do not edit `migration_lock.toml` manually.
-3. If safe, roll back the migration and redeploy the previous release.
-4. Otherwise, apply the corrective migration and verify schema state with `npx prisma migrate status`.
-5. Confirm the backend starts cleanly against the corrected schema.
+1. Identify the slow endpoints via APM/tracing and database slow-query logs.
+2. Check CPU, memory, and connection saturation on backend and database hosts.
+3. Look for missing indexes, N+1 queries, or a traffic spike.
+4. Scale horizontally if capacity is the bottleneck; add rate limits if abuse is suspected.
+5. Roll back any recent deploy that correlates with the latency increase.
+6. Confirm p95/p99 latency returns to baseline.
 
-### 9. Secret leak or credential exposure
+### 9. Secret leak or security incident
 
-1. Rotate the exposed credential immediately (JWT secret, admin token, DB password, API key).
-2. Remove the secret from the repository and purge it from history if already pushed.
-3. Review access logs for misuse during the exposure window.
-4. Confirm the gitleaks pre-commit hook is installed and CI secret scanning passes.
+1. Treat the alert as confirmed until proven otherwise; restrict access to the incident channel.
+2. Identify the leaked secret and rotate it immediately in the secret manager and all consumers.
+3. Revoke compromised tokens/keys and invalidate sessions if applicable.
+4. Review audit logs and access logs for misuse.
+5. Remove the secret from git history if it was committed, and force-rotate anything exposed.
+6. Document the timeline and complete a security postmortem.
 
-### 10. Disk, memory, or CPU saturation on a host
+### 10. Disk full or storage exhaustion
 
-1. Identify the saturated resource and the top consuming processes/containers.
-2. Scale out or restart the offending service.
-3. Clear logs/temp files or expand storage if disk is full.
-4. Confirm resource usage returns to normal and set an alert threshold if missing.
+1. Check disk usage on database, Redis, and application hosts (`df -h`, `du -sh`).
+2. Identify large logs, backups, or temp files and clean up safely.
+3. Rotate or truncate logs and verify log rotation is configured.
+4. Expand the volume if cleanup is insufficient.
+5. Confirm the database and services are healthy after cleanup.
+6. Add monitoring/alerting thresholds if the issue was not caught early.
 
 ---
 
 After any incident, write a short post-incident review covering impact, root cause, timeline, and follow-up actions, and link it from the incident channel.
+
+---
+
+## 9. Partner API integration guide
+
+This section walks partners through integrating with the NiffyInsure REST and GraphQL APIs.
+
+### 9.1 Credentials and environment configuration
+
+1. Request partner credentials from the NiffyInsure team. You will receive a `client_id` and `client_secret`.
+2. Store credentials in environment variables — never commit them to source control:
+
+```bash
+export NIFFY_API_URL="https://api.niffyinsure.example"
+export NIFFY_CLIENT_ID="your-client-id"
+export NIFFY_CLIENT_SECRET="your-client-secret"
+```
+
+3. Exchange your credentials for a short-lived bearer token:
+
+```bash
+curl -X POST "$NIFFY_API_URL/auth/token" \
+  -H "Content-Type: application/json" \
+  -d '{"client_id":"'"$NIFFY_CLIENT_ID"'","client_secret":"'"$NIFFY_CLIENT_SECRET"'"}'
+```
+
+Response:
+
+```json
+{
+  "access_token": "eyJhbGciOi...",
+  "token_type": "Bearer",
+  "expires_in": 3600
+}
+```
+
+Send the token on every request as `Authorization: Bearer <access_token>`. Refresh it before `expires_in` elapses.
+
+### 9.2 REST API integration
+
+1. **Discover endpoints.** The OpenAPI spec is served at `$NIFFY_API_URL/api` (Swagger UI) and `$NIFFY_API_URL/openapi.json`.
+2. **Create a policy.** Example request:
+
+```bash
+curl -X POST "$NIFFY_API_URL/policies" \
+  -H "Authorization: Bearer $ACCESS_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"holder":"GABC...","coverage":"standard","premium":"100"}'
+```
+
+Example response (`201 Created`):
+
+```json
+{
+  "id": "pol_123",
+  "holder": "GABC...",
+  "coverage": "standard",
+  "premium": "100",
+  "status": "active",
+  "createdAt": "2024-01-01T00:00:00.000Z"
+}
+```
+
+3. **Fetch a policy.** `GET $NIFFY_API_URL/policies/pol_123` returns the same shape.
+4. **List policies.** `GET $NIFFY_API_URL/policies?limit=20&cursor=...` returns `{ "items": [...], "nextCursor": "..." }`.
+
+### 9.3 GraphQL API integration
+
+1. **Endpoint.** Send `POST` requests to `$NIFFY_API_URL/graphql` with `Content-Type: application/json` and the same `Authorization` header.
+2. **Query example:**
+
+```bash
+curl -X POST "$NIFFY_API_URL/graphql" \
+  -H "Authorization: Bearer $ACCESS_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"query":"query { policy(id: \"pol_123\") { id holder status } }"}'
+```
+
+Response:
+
+```json
+{
+  "data": {
+    "policy": { "id": "pol_123", "holder": "GABC...", "status": "active" }
+  }
+}
+```
+
+3. **Mutation example:**
+
+```graphql
+mutation CreatePolicy($input: CreatePolicyInput!) {
+  createPolicy(input: $input) { id status }
+}
+```
+
+Pass variables in the request body under `"variables"`.
+
+### 9.4 Error handling
+
+- **REST:** Non-2xx responses return `{ "statusCode": 400, "message": "...", "error": "Bad Request" }`. Retry `429` and `5xx` responses with exponential backoff; do not retry `4xx` validation errors.
+- **GraphQL:** Errors are returned in the top-level `errors` array alongside `data`:
+
+```json
+{
+  "data": null,
+  "errors": [{ "message": "Policy not found", "extensions": { "code": "NOT_FOUND" } }]
+}
+```
+
+- **Auth failures (`401`):** Refresh the bearer token and retry once. If it still fails, re-check your credentials.
+- **Rate limits (`429`):** Respect the `Retry-After` header before retrying.
+- Log the request ID from response headers when contacting support.
