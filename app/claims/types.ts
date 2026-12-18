@@ -82,3 +82,19 @@ export interface ClaimsQueryParams extends ClaimsFilters {
   cursor?: string;
   limit?: number;
 }
+
+/**
+ * Date range used to filter claims for bulk CSV export. Both bounds are
+ * inclusive ISO-8601 timestamps; omit a bound to leave that side open.
+ */
+export interface ClaimExportDateRange {
+  /** ISO-8601 timestamp lower bound (inclusive). */
+  from?: string;
+  /** ISO-8601 timestamp upper bound (inclusive). */
+  to?: string;
+}
+
+export interface ClaimExportParams extends ClaimExportDateRange {
+  /** Optional status filter applied in addition to the date range. */
+  status?: ClaimStatus;
+}

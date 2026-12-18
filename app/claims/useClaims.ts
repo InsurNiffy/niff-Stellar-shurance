@@ -45,6 +45,11 @@ export interface ClaimSlaInfo {
   breached: boolean;
 }
 
+export interface ClaimExportRange {
+  from?: string;
+  to?: string;
+}
+
 const PAGE_SIZE = 20;
 
 const SLA_THRESHOLDS_MS: Record<ClaimStatus, number> = {
@@ -84,6 +89,61 @@ export function getClaimSlaInfo(claim: Claim, now: number = Date.now()): ClaimSl
     thresholdMs,
     breached: timeInStateMs > thresholdMs,
   };
+}
+
+const CSV_COLUMNS: (keyof Claim)[] = [
+  'id',
+  'policyId',
+  'policyType',
+  'amount',
+  'status',
+  'severity',
+  'votesFor',
+  'votesAgainst',
+  'quorum',
+  'deadline',
+  'statusChangedAt',
+];
+
+function escapeCsvValue(value: unknown): string {
+  if (value === null || value === undefined) return '';
+  const str = String(value);
+  if (/[",\n\r]/.test(str)) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+}
+
+export function claimsToCsv(claims: Claim[]): string {
+  const header = CSV_COLUMNS.join(',');
+  const rows = claims.map((claim) =>
+    CSV_COLUMNS.map((col) => escapeCsvValue(claim[col])).join(','),
+  );
+  return [header, ...rows].join('\n');
+}
+
+export async function exportClaimsCsv(range: ClaimExportRange): Promise<void> {
+  const params = new URLSearchParams();
+  if (range.from) params.set('from', range.from);
+  if (range.to) params.set('to', range.to);
+
+  const res = await fetch(`/api/admin/claims/export?${params.toString()}`, {
+    method: 'GET',
+    credentials: 'include',
+  });
+  if (!res.ok) {
+    throw new Error(`Failed to export claims (${res.status})`);
+  }
+
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `claims-export-${new Date().toISOString().slice(0, 10)}.csv`;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
 }
 
 export function useClaims(filters: ClaimsFilters) {

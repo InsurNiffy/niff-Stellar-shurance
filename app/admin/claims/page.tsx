@@ -74,6 +74,40 @@ function formatDuration(hours: number): string {
   return `${days}d ${remainingHours}h`;
 }
 
+function getClaimSubmittedAt(claim: Claim): string {
+  const first = claim.stateHistory[0];
+  return first ? first.enteredAt : getCurrentStateEnteredAt(claim);
+}
+
+function escapeCsvValue(value: string): string {
+  if (/[",\n\r]/.test(value)) {
+    return `"${value.replace(/"/g, '""')}"`;
+  }
+  return value;
+}
+
+function buildClaimsCsv(claims: Claim[]): string {
+  const header = [
+    "Claim ID",
+    "Claimant",
+    "Adjuster",
+    "Status",
+    "Submitted At",
+    "Current State Entered At",
+  ];
+  const rows = claims.map((claim) => [
+    claim.id,
+    claim.claimant,
+    claim.adjuster,
+    STATUS_LABELS[claim.status],
+    getClaimSubmittedAt(claim),
+    getCurrentStateEnteredAt(claim),
+  ]);
+  return [header, ...rows]
+    .map((row) => row.map((cell) => escapeCsvValue(String(cell))).join(","))
+    .join("\n");
+}
+
 const SAMPLE_CLAIMS: Claim[] = [
   {
     id: "CLM-2045-001",
@@ -111,6 +145,8 @@ export default function AdminClaimsPage() {
   const [claims] = useState<Claim[]>(SAMPLE_CLAIMS);
   const [now, setNow] = useState<number>(() => Date.now());
   const [dismissedAlerts, setDismissedAlerts] = useState<Record<string, boolean>>({});
+  const [exportStartDate, setExportStartDate] = useState<string>("");
+  const [exportEndDate, setExportEndDate] = useState<string>("");
 
   useEffect(() => {
     const interval = setInterval(() => setNow(Date.now()), 60 * 1000);
@@ -138,6 +174,40 @@ export default function AdminClaimsPage() {
     return grouped;
   }, [activeAlerts]);
 
+  const handleExportCsv = () => {
+    const startMs = exportStartDate
+      ? new Date(`${exportStartDate}T00:00:00.000Z`).getTime()
+      : null;
+    const endMs = exportEndDate
+      ? new Date(`${exportEndDate}T23:59:59.999Z`).getTime()
+      : null;
+
+    const matchingClaims = claims.filter((claim) => {
+      const submittedMs = new Date(getClaimSubmittedAt(claim)).getTime();
+      if (Number.isNaN(submittedMs)) {
+        return false;
+      }
+      if (startMs !== null && submittedMs < startMs) {
+        return false;
+      }
+      if (endMs !== null && submittedMs > endMs) {
+        return false;
+      }
+      return true;
+    });
+
+    const csv = buildClaimsCsv(matchingClaims);
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `claims-export-${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
+
   return (
     <main className="mx-auto max-w-5xl p-6">
       <header className="mb-6">
@@ -147,6 +217,43 @@ export default function AdminClaimsPage() {
           thresholds are breached.
         </p>
       </header>
+
+      <section
+        aria-label="Export claims"
+        className="mb-6 flex flex-wrap items-end gap-3 rounded-lg border border-gray-200 p-4"
+      >
+        <div className="flex flex-col">
+          <label htmlFor="export-start-date" className="text-xs font-medium text-gray-700">
+            Start date
+          </label>
+          <input
+            id="export-start-date"
+            type="date"
+            value={exportStartDate}
+            onChange={(event) => setExportStartDate(event.target.value)}
+            className="rounded border border-gray-300 px-2 py-1 text-sm"
+          />
+        </div>
+        <div className="flex flex-col">
+          <label htmlFor="export-end-date" className="text-xs font-medium text-gray-700">
+            End date
+          </label>
+          <input
+            id="export-end-date"
+            type="date"
+            value={exportEndDate}
+            onChange={(event) => setExportEndDate(event.target.value)}
+            className="rounded border border-gray-300 px-2 py-1 text-sm"
+          />
+        </div>
+        <button
+          type="button"
+          onClick={handleExportCsv}
+          className="rounded bg-blue-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-blue-700"
+        >
+          Export CSV
+        </button>
+      </section>
 
       {Object.keys(alertsByAdjuster).length > 0 && (
         <section
