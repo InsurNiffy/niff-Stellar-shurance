@@ -53,6 +53,23 @@ Copy `frontend/.env.example` → `frontend/.env.local`.
 - All other variables are **server-only** — never import them in Client Components.
   Use `import '@/lib/server-guard'` at the top of server-only modules to enforce this at build time.
 
+## Load Testing (k6)
+
+A k6 load test scenario for the claim submission endpoint lives in
+`load-tests/claim-submission.js`. It models peak claim submission traffic with a
+ramp-up, sustained peak, and ramp-down stage.
+
+```bash
+# Install k6: https://k6.io/docs/get-started/installation/
+k6 run load-tests/claim-submission.js
+```
+
+Override the target and credentials via environment variables:
+
+```bash
+BASE_URL=http://localhost:3000 CLAIM_TOKEN=<jwt> k6 run load-tests/claim-submission.js
+```
+
 ## Mainnet Launch Readiness
 
 Tracking checklist for all items that must be resolved before deploying with
@@ -215,3 +232,9 @@ Step-by-step response procedures for the top 10 likely production incidents.
 
 <!-- handsoff-issue-1796 -->
 - #1796: C-28 Contract — Appeal mechanism: open, vote, and finalize appeal round
+
+<!-- handsoff-issue-2037 -->
+- #2037: Chore — k6 load tests for claim submission endpoint (`load-tests/claim-submission.js`)
+
+<!-- handsoff-issue-2039 -->
+- #2039: bug: N+1 query on policy list with holder profile join
