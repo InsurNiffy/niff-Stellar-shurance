@@ -406,6 +406,9 @@ Step-by-step response procedures for the top 10 likely production incidents.
 <!-- handsoff-issue-1796 -->
 - #1796: C-28 Contract — Appeal mechanism: open, vote, and finalize appeal round
 
+<!-- handsoff-issue-2102 -->
+- #2102: perf: cache policy list responses in Redis with 60s TTL
+
 <!-- handsoff-issue-2130 -->
 - #2130: docs: OpenAPI spec is out of sync with actual endpoints
 
