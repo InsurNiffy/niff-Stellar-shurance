@@ -53,6 +53,26 @@ Copy `frontend/.env.example` → `frontend/.env.local`.
 - All other variables are **server-only** — never import them in Client Components.
   Use `import '@/lib/server-guard'` at the top of server-only modules to enforce this at build time.
 
+## Stellar Testnet Sandbox (QA / Staging)
+
+For QA and staging test runs, point the app at Stellar **testnet** so no real
+funds are ever used. Set the following in `frontend/.env.local` (and the
+backend `.env` for server-side jobs):
+
+```bash
+STELLAR_NETWORK=testnet
+NEXT_PUBLIC_STELLAR_NETWORK=testnet
+NEXT_PUBLIC_STELLAR_HORIZON_URL=https://horizon-testnet.stellar.org
+NEXT_PUBLIC_SOROBAN_RPC_URL=https://soroban-testnet.stellar.org
+NEXT_PUBLIC_STELLAR_NETWORK_PASSPHRASE=Test SDF Network ; September 2015
+```
+
+- Fund test accounts with Friendbot (testnet only):
+  `curl "https://friendbot.stellar.org?addr=<TESTNET_PUBLIC_KEY>"`
+- Testnet keys and assets are throwaway — never reuse mainnet secrets here.
+- Leave `STELLAR_NETWORK=mainnet` untouched for production; the sandbox config
+  above is isolated to QA/staging environments.
+
 ## Mainnet Launch Readiness
 
 Tracking checklist for all items that must be resolved before deploying with
@@ -157,3 +177,6 @@ for status, owners, and acceptance criteria. **Priority: Critical — Layer: All
 
 <!-- handsoff-issue-2061 -->
 - #2061: security: add SSRF protection to document upload URL handler
+
+<!-- handsoff-issue-2062 -->
+- #2062: feat: Stellar testnet sandbox environment for QA
