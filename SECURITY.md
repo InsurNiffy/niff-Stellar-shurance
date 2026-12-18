@@ -52,6 +52,34 @@ See `contracts/niffyinsure/tests/admin_rotation.rs` for penetration test
 scenarios covering missing/duplicate co-signer rejection and successful
 co-signed acceptance.
 
+## Quarterly Penetration Testing
+
+An external penetration test is conducted quarterly, covering both the API
+and the frontend. The engagement is scheduled by the security owner and
+performed by an independent third-party vendor.
+
+### Scheduling
+
+- **Cadence:** Quarterly (every three months).
+- **Scope:** Backend API and frontend application.
+- **Owner:** @security-owner is responsible for scheduling the engagement,
+  coordinating access, and tracking remediation.
+- **Tracking:** Each engagement is tracked in a dedicated issue with the
+  quarter label (e.g. `pentest/2025-Q1`).
+
+### Documenting findings
+
+Findings from each engagement are recorded below once the report is received.
+Do not record results before an actual engagement has been completed.
+
+| Quarter | Engagement date | Scope | Report reference | Findings summary | Remediation status |
+| --- | --- | --- | --- | --- | --- |
+| _Pending_ | _TBD_ | API, Frontend | _TBD_ | _TBD_ | _TBD_ |
+
+Each finding must include severity, affected component, reproduction notes,
+and a remediation owner. Remediation items are tracked to closure before the
+next quarterly engagement.
+
 ## Mainnet Launch Readiness Checklist
 
 Tracking issue: #1718. **Priority: Critical. Layer: All.**
