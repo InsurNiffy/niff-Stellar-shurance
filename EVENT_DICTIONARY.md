@@ -1,23 +1,26 @@
 # Event Dictionary
 
-This document is the canonical registry of every event emitted by the NiffyInsure
-contracts. It is validated in CI: the `event-dictionary` job parses this file and
-cross-references it against every `#[contractevent]` struct in
-`contracts/niffyinsure/src/events.rs`. If any contract event is missing from the
-tables below, CI fails and prints a diff of the undocumented events.
+This document lists the domain events emitted by the backend and consumed by downstream services.
 
-## How the validator works
+## Policies
 
-- Every `#[contractevent]` struct in `contracts/niffyinsure/src/events.rs` must
-  have a matching row in one of the tables below.
-- The match key is the **event name** (the struct name, e.g. `PolicyIssued`),
-  written in the first column of each table.
-- Rows are matched case-insensitively against the struct name; the validator
-  normalises `PolicyIssued`, `policy_issued`, and `policy-issued` to the same key.
-- Adding a new `#[contractevent]` struct without a corresponding row here will
-  fail CI with a diff listing the undocumented event(s).
+| Event | Payload | Description |
+| --- | --- | --- |
+| `policy.created` | `{ policyId, holder, premium, currency }` | Emitted when a new policy is created. |
+| `policy.updated` | `{ policyId, changes }` | Emitted when a policy is modified. |
+| `policy.cancelled` | `{ policyId, reason }` | Emitted when a policy is cancelled. |
 
-## Event entries
+## GDPR / Right to Erasure
+
+| Event | Payload | Description |
+| --- | --- | --- |
+| `erasure.requested` | `{ requestId, subjectId, requestedBy, requestedAt }` | Emitted when a data subject submits a right-to-erasure request. |
+| `erasure.soft_deleted` | `{ requestId, subjectId, affectedRecords, deletedAt }` | Emitted after affected records are soft-deleted (marked deleted, retained for audit). |
+| `erasure.anonymized` | `{ requestId, subjectId, anonymizedFields, anonymizedAt }` | Emitted after personally identifiable fields are anonymized. |
+| `erasure.completed` | `{ requestId, subjectId, completedAt }` | Emitted when the erasure pipeline finishes successfully. |
+| `erasure.failed` | `{ requestId, subjectId, error, failedAt }` | Emitted when the erasure pipeline fails and requires retry/manual review. |
+
+## Contract Events
 
 | Event | Topic | Emitted by | Description |
 | --- | --- | --- | --- |
