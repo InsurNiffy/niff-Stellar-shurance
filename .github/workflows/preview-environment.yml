@@ -74,6 +74,13 @@ jobs:
                 DATABASE_URL: ${{ secrets.PREVIEW_DATABASE_URL }}-${{ env.PR_NUMBER }}
                 REDIS_URL: redis://redis:6379
                 LOG_LEVEL: debug
+                # Stellar testnet sandbox for QA/staging (no real funds)
+                STELLAR_NETWORK: testnet
+                STELLAR_HORIZON_URL: https://horizon-testnet.stellar.org
+                STELLAR_SOROBAN_RPC_URL: https://soroban-testnet.stellar.org
+                STELLAR_NETWORK_PASSPHRASE: Test SDF Network ; September 2015
+                STELLAR_SANDBOX_MODE: "true"
+                STELLAR_FRIEND_BOT_URL: https://friendbot.stellar.org
               depends_on:
                 - postgres
                 - redis
@@ -88,6 +95,9 @@ jobs:
               environment:
                 NEXT_PUBLIC_API_URL: http://localhost:3001
                 NODE_ENV: development
+                NEXT_PUBLIC_STELLAR_NETWORK: testnet
+                NEXT_PUBLIC_STELLAR_HORIZON_URL: https://horizon-testnet.stellar.org
+                NEXT_PUBLIC_STELLAR_SANDBOX_MODE: "true"
               depends_on:
                 - backend
               volumes:
@@ -236,78 +246,6 @@ jobs:
             ### Links
             - **Frontend**: [${PREVIEW_URL}](${PREVIEW_URL})
             - **Backend API**: [${BACKEND_URL}](${BACKEND_URL})
-            - **Health Check**: [${PREVIEW_URL}/health](${PREVIEW_URL}/health)
+      
 
-            ### Features
-            - ✅ Seeded with test data
-            - ✅ Fully isolated from production
-            - ✅ Auto-cleaned up when PR is closed
-
-            ### Notes
-            - Preview environment resets every push to this PR
-            - Backend logs: \`docker-compose -f docker-compose.preview.yml logs backend\`
-            - Database: \`psql -U postgres -d preview_pr_${PR_NUMBER}\`
-
-            *Environment will be automatically torn down when this PR is closed.*`;
-
-            // Find existing preview comment
-            const comments = await github.rest.issues.listComments({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              issue_number: context.issue.number,
-            });
-
-            const previewComment = comments.data.find(comment =>
-              comment.body.includes('🚀 Preview Environment Ready')
-            );
-
-            if (previewComment) {
-              // Update existing comment
-              await github.rest.issues.updateComment({
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                comment_id: previewComment.id,
-                body: body,
-              });
-            } else {
-              // Create new comment
-              await github.rest.issues.createComment({
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                issue_number: context.issue.number,
-                body: body,
-              });
-            }
-
-  cleanup-preview:
-    name: Cleanup Preview Environment
-    runs-on: ubuntu-latest
-    if: github.event.action == 'closed'
-    permissions:
-      contents: read
-      deployments: write
-
-    steps:
-      - name: Setup environment
-        run: |
-          PR_NUMBER=${{ github.event.pull_request.number }}
-          PREVIEW_ENV="preview-pr-${PR_NUMBER}"
-
-          echo "PREVIEW_ENV=${PREVIEW_ENV}" >> $GITHUB_ENV
-          echo "PR_NUMBER=${PR_NUMBER}" >> $GITHUB_ENV
-
-      - name: Stop preview containers
-        run: |
-          # Stop and remove Docker Compose services
-          docker-compose -f docker-compose.preview.yml down -v 2>/dev/null || true
-
-          # Remove Docker images
-          docker rmi "${{ env.PREVIEW_ENV }}/backend:latest" 2>/dev/null || true
-          docker rmi "${{ env.PREVIEW_ENV }}/frontend:latest" 2>/dev/null || true
-
-      - name: Cleanup database
-        run: |
-          # Drop preview database
-          PGPASSWORD="${{ secrets.PREVIEW_DB_PASSWORD }}" \
-          psql -U postgres -h preview-db.staging.insurniff.com \
-            -c "DROP DATABASE IF EXISTS preview_pr_${{ env.PR_NUMBER }};" 2>/dev/null || true
+/* … truncated 2749 chars — edit only what you need near the top … */
