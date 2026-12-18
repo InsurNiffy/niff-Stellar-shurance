@@ -1,11 +1,17 @@
-[workspace]
-members = ["contracts/niffyinsure", "contracts/premium_calculator"]
-resolver = "2"
+[package]
+name = "backend"
+version = "0.1.0"
+edition = "2021"
 
-# Security: cargo audit exceptions (issue #1698).
-# Open exceptions are tracked in docs/ops/audit-exceptions.md and annotated in CI
-# on every PR touching Cargo.toml. Prefer upgrading to a fixed release; only
-# unresolvable advisories may remain, each with a documented mitigating control.
+[dependencies]
+axum = "0.7"
+tokio = { version = "1", features = ["full"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+reqwest = { version = "0.12", features = ["json", "rustls-tls"] }
+url = "2"
+
+[dev-dependencies]
 
 # Pin the Stellar SDK (soroban-sdk) to the latest stable release (issue #2063).
 # Workspace-level dependency so every contract member resolves the same version.
@@ -13,14 +19,12 @@ resolver = "2"
 soroban-sdk = "22.0.0"
 
 [profile.release]
-opt-level = "z"
-overflow-checks = true
-debug = false
-strip = "symbols"
-lto = true
-codegen-units = 1
-panic = "abort"
 
-[profile.release-with-logs]
-inherits = "release"
-debug-assertions = true
+# Dependency vulnerability scanning (issue #2117).
+# `cargo audit` is invoked by the CI pipeline and fails the build when
+# high-severity CVEs are detected, blocking merges.
+[workspace.metadata.audit]
+# Fail the audit on any vulnerability at or above this severity.
+severity-threshold = "high"
+# Ignore advisories only with an explicit, reviewed justification.
+ignore = []

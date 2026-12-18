@@ -10,6 +10,13 @@ interface GovernanceConfig {
   executionFee: number;
 }
 
+interface AdminUser {
+  id: string;
+  email: string;
+  role: string;
+  active: boolean;
+}
+
 const DEFAULT_CONFIG: GovernanceConfig = {
   quorumPercent: 51,
   votingDurationHours: 72,
@@ -44,6 +51,12 @@ export default function GovernanceConfigPage() {
   const [status, setStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
   const [message, setMessage] = useState<string | null>(null);
 
+  const [users, setUsers] = useState<AdminUser[]>([]);
+  const [usersMessage, setUsersMessage] = useState<string | null>(null);
+  const [newEmail, setNewEmail] = useState('');
+  const [newRole, setNewRole] = useState('admin');
+  const [creating, setCreating] = useState(false);
+
   useEffect(() => {
     let cancelled = false;
 
@@ -63,6 +76,28 @@ export default function GovernanceConfigPage() {
     }
 
     load();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    async function loadUsers() {
+      try {
+        const res = await fetch('/api/admin/users');
+        if (!res.ok) throw new Error('Failed to load admin users');
+        const data = (await res.json()) as AdminUser[];
+        if (!cancelled) setUsers(data);
+      } catch (err) {
+        if (!cancelled) {
+          setUsersMessage(err instanceof Error ? err.message : 'Failed to load admin users');
+        }
+      }
+    }
+
+    loadUsers();
     return () => {
       cancelled = true;
     };
@@ -101,6 +136,67 @@ export default function GovernanceConfigPage() {
     } catch (err) {
       setStatus('error');
       setMessage(err instanceof Error ? err.message : 'Failed to save governance config');
+    }
+  }
+
+  async function handleCreateUser(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!newEmail.trim()) {
+      setUsersMessage('Email is required.');
+      return;
+    }
+
+    setCreating(true);
+    setUsersMessage(null);
+
+    try {
+      const res = await fetch('/api/admin/users', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: newEmail.trim(), role: newRole }),
+      });
+      if (!res.ok) throw new Error('Failed to create admin user');
+      const created = (await res.json()) as AdminUser;
+      setUsers((prev) => [...prev, created]);
+      setNewEmail('');
+      setNewRole('admin');
+      setUsersMessage('Admin user created.');
+    } catch (err) {
+      setUsersMessage(err instanceof Error ? err.message : 'Failed to create admin user');
+    } finally {
+      setCreating(false);
+    }
+  }
+
+  async function handleDeactivateUser(id: string) {
+    setUsersMessage(null);
+    try {
+      const res = await fetch(`/api/admin/users/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ active: false }),
+      });
+      if (!res.ok) throw new Error('Failed to deactivate admin user');
+      setUsers((prev) => prev.map((u) => (u.id === id ? { ...u, active: false } : u)));
+      setUsersMessage('Admin user deactivated.');
+    } catch (err) {
+      setUsersMessage(err instanceof Error ? err.message : 'Failed to deactivate admin user');
+    }
+  }
+
+  async function handleRoleChange(id: string, role: string) {
+    setUsersMessage(null);
+    try {
+      const res = await fetch(`/api/admin/users/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ role }),
+      });
+      if (!res.ok) throw new Error('Failed to update admin role');
+      setUsers((prev) => prev.map((u) => (u.id === id ? { ...u, role } : u)));
+      setUsersMessage('Admin role updated.');
+    } catch (err) {
+      setUsersMessage(err instanceof Error ? err.message : 'Failed to update admin role');
     }
   }
 
@@ -216,6 +312,93 @@ export default function GovernanceConfigPage() {
             {status === 'saving' ? 'Saving…' : 'Save configuration'}
           </button>
         </form>
+
+        <section className="mt-10">
+          <h2 className="text-xl font-semibold">Admin Users</h2>
+          <p className="mt-1 text-sm text-gray-500">
+            Create, deactivate, and assign roles to admin users.
+          </p>
+
+          <form className="mt-4 flex flex-wrap items-end gap-3" onSubmit={handleCreateUser}>
+            <div className="flex-1">
+              <label htmlFor="newAdminEmail" className="block text-sm font-medium">
+                Email
+              </label>
+              <input
+                id="newAdminEmail"
+                type="email"
+                value={newEmail}
+                onChange={(e) => setNewEmail(e.target.value)}
+                className="mt-1 w-full rounded border px-3 py-2"
+              />
+            </div>
+            <div>
+              <label htmlFor="newAdminRole" className="block text-sm font-medium">
+                Role
+              </label>
+              <select
+                id="newAdminRole"
+                value={newRole}
+                onChange={(e) => setNewRole(e.target.value)}
+                className="mt-1 rounded border px-3 py-2"
+              >
+                <option value="admin">Admin</option>
+                <option value="superadmin">Superadmin</option>
+                <option value="moderator">Moderator</option>
+              </select>
+            </div>
+            <button
+              type="submit"
+              disabled={creating}
+              className="rounded bg-blue-600 px-4 py-2 text-white disabled:opacity-50"
+            >
+              {creating ? 'Creating…' : 'Create user'}
+            </button>
+          </form>
+
+          {usersMessage && (
+            <p role="status" className="mt-2 text-sm text-gray-600">
+              {usersMessage}
+            </p>
+          )}
+
+          <ul className="mt-4 divide-y rounded border">
+            {users.length === 0 && (
+              <li className="px-3 py-2 text-sm text-gray-500">No admin users found.</li>
+            )}
+            {users.map((user) => (
+              <li key={user.id} className="flex items-center justify-between gap-3 px-3 py-2">
+                <div>
+                  <p className="text-sm font-medium">{user.email}</p>
+                  <p className="text-xs text-gray-500">
+                    {user.active ? 'Active' : 'Deactivated'}
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <select
+                    aria-label={`Role for ${user.email}`}
+                    value={user.role}
+                    disabled={!user.active}
+                    onChange={(e) => handleRoleChange(user.id, e.target.value)}
+                    className="rounded border px-2 py-1 text-sm"
+                  >
+                    <option value="admin">Admin</option>
+                    <option value="superadmin">Superadmin</option>
+                    <option value="moderator">Moderator</option>
+                  </select>
+                  <button
+                    type="button"
+                    disabled={!user.active}
+                    onClick={() => handleDeactivateUser(user.id)}
+                    className="rounded border px-2 py-1 text-sm text-red-600 disabled:opacity-50"
+                  >
+                    Deactivate
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </section>
       </main>
     </AdminRoleGuard>
   );
