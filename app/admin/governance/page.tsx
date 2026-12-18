@@ -38,11 +38,25 @@ function validate(config: GovernanceConfig): FieldErrors {
   return errors;
 }
 
+interface ErasureRequest {
+  id: string;
+  subjectId: string;
+  subjectEmail?: string;
+  status: 'pending' | 'processing' | 'completed' | 'failed';
+  requestedAt: string;
+  completedAt?: string;
+}
+
 export default function GovernanceConfigPage() {
   const [config, setConfig] = useState<GovernanceConfig>(DEFAULT_CONFIG);
   const [errors, setErrors] = useState<FieldErrors>({});
   const [status, setStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
   const [message, setMessage] = useState<string | null>(null);
+
+  const [erasureRequests, setErasureRequests] = useState<ErasureRequest[]>([]);
+  const [erasureSubjectId, setErasureSubjectId] = useState('');
+  const [erasureStatus, setErasureStatus] = useState<'idle' | 'submitting' | 'done' | 'error'>('idle');
+  const [erasureMessage, setErasureMessage] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -62,7 +76,21 @@ export default function GovernanceConfigPage() {
       }
     }
 
+    async function loadErasureRequests() {
+      try {
+        const res = await fetch('/api/admin/gdpr/erasure-requests');
+        if (!res.ok) return;
+        const data = (await res.json()) as ErasureRequest[];
+        if (!cancelled) {
+          setErasureRequests(Array.isArray(data) ? data : []);
+        }
+      } catch {
+        // Non-fatal: erasure request list is optional on load.
+      }
+    }
+
     load();
+    loadErasureRequests();
     return () => {
       cancelled = true;
     };
@@ -101,6 +129,36 @@ export default function GovernanceConfigPage() {
     } catch (err) {
       setStatus('error');
       setMessage(err instanceof Error ? err.message : 'Failed to save governance config');
+    }
+  }
+
+  async function handleErasureSubmit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const subjectId = erasureSubjectId.trim();
+    if (!subjectId) {
+      setErasureStatus('error');
+      setErasureMessage('A data subject identifier is required.');
+      return;
+    }
+
+    setErasureStatus('submitting');
+    setErasureMessage(null);
+
+    try {
+      const res = await fetch('/api/admin/gdpr/erasure-requests', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ subjectId }),
+      });
+      if (!res.ok) throw new Error('Failed to trigger erasure workflow');
+      const created = (await res.json()) as ErasureRequest;
+      setErasureRequests((prev) => [created, ...prev]);
+      setErasureSubjectId('');
+      setErasureStatus('done');
+      setErasureMessage('Erasure workflow triggered. Records will be soft-deleted and anonymized.');
+    } catch (err) {
+      setErasureStatus('error');
+      setErasureMessage(err instanceof Error ? err.message : 'Failed to trigger erasure workflow');
     }
   }
 
@@ -216,6 +274,66 @@ export default function GovernanceConfigPage() {
             {status === 'saving' ? 'Saving…' : 'Save configuration'}
           </button>
         </form>
+
+        <section className="mt-10 border-t pt-8">
+          <h2 className="text-xl font-semibold">GDPR Right to Erasure</h2>
+          <p className="mt-1 text-sm text-gray-500">
+            Trigger the erasure workflow for a data subject. Affected records are soft-deleted and
+            personally identifiable fields are anonymized.
+          </p>
+
+          <form className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-end" onSubmit={handleErasureSubmit}>
+            <div className="flex-1">
+              <label htmlFor="erasureSubjectId" className="block text-sm font-medium">
+                Data subject identifier
+              </label>
+              <input
+                id="erasureSubjectId"
+                type="text"
+                value={erasureSubjectId}
+                onChange={(e) => {
+                  setErasureSubjectId(e.target.value);
+                  setErasureStatus('idle');
+                }}
+                placeholder="user id or email"
+                className="mt-1 w-full rounded border px-3 py-2"
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={erasureStatus === 'submitting'}
+              className="rounded bg-red-600 px-4 py-2 text-white disabled:opacity-50"
+            >
+              {erasureStatus === 'submitting' ? 'Processing…' : 'Trigger erasure'}
+            </button>
+          </form>
+
+          {erasureMessage && (
+            <p
+              role="status"
+              className={erasureStatus === 'error' ? 'mt-2 text-sm text-red-600' : 'mt-2 text-sm text-green-600'}
+            >
+              {erasureMessage}
+            </p>
+          )}
+
+          {erasureRequests.length > 0 && (
+            <ul className="mt-6 space-y-2">
+              {erasureRequests.map((req) => (
+                <li
+                  key={req.id}
+                  className="flex items-center justify-between rounded border px-3 py-2 text-sm"
+                >
+                  <span>
+                    {req.subjectId}
+                    {req.subjectEmail ? ` (${req.subjectEmail})` : ''}
+                  </span>
+                  <span className="text-gray-500">{req.status}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
       </main>
     </AdminRoleGuard>
   );
