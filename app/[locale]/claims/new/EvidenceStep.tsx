@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 export interface EvidenceFile {
   name: string;
@@ -22,6 +22,29 @@ interface UploadResponse {
   IpfsHash?: string;
 }
 
+const DRAFT_STORAGE_KEY = 'claim-wizard:evidence-draft';
+
+function readDraft(): EvidenceFile[] | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.sessionStorage.getItem(DRAFT_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as EvidenceFile[]) : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeDraft(files: EvidenceFile[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.sessionStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(files));
+  } catch {
+    // Ignore storage failures (e.g. quota exceeded or private mode).
+  }
+}
+
 async function sha256Hex(file: File): Promise<string> {
   const buffer = await file.arrayBuffer();
   const digest = await crypto.subtle.digest('SHA-256', buffer);
@@ -38,6 +61,21 @@ export default function EvidenceStep({
   const inputRef = useRef<HTMLInputElement>(null);
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // Restore any previously entered evidence after browser back navigation.
+  useEffect(() => {
+    if (files.length > 0) return;
+    const draft = readDraft();
+    if (draft && draft.length > 0) {
+      onChange(draft);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Persist evidence so it survives back/forward navigation.
+  useEffect(() => {
+    writeDraft(files);
+  }, [files]);
 
   const handleFiles = useCallback(
     async (selected: FileList | null) => {

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 const DRAFT_KEY = 'claim-wizard-draft';
+const STEP_KEY = 'claim-wizard-step';
 
 const STEPS = ['Amount', 'Details', 'Evidence', 'Narrative', 'Review'] as const;
 type Step = (typeof STEPS)[number];
@@ -63,6 +64,7 @@ function useDraftPersistence() {
     setDraft(EMPTY_DRAFT);
     try {
       window.localStorage.removeItem(DRAFT_KEY);
+      window.localStorage.removeItem(STEP_KEY);
     } catch {
       // ignore
     }
@@ -89,6 +91,28 @@ export default function ClaimWizard() {
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [txHash, setTxHash] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem(STEP_KEY);
+      if (raw) {
+        const parsed = Number(raw);
+        if (Number.isInteger(parsed) && parsed >= 0 && parsed < STEPS.length) {
+          setStepIndex(parsed);
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(STEP_KEY, String(stepIndex));
+    } catch {
+      // storage may be unavailable
+    }
+  }, [stepIndex]);
 
   const step: Step = STEPS[stepIndex];
 
@@ -259,25 +283,31 @@ export default function ClaimWizard() {
               multiple
               onChange={(e) => handleFiles(e.target.files)}
               disabled={uploading}
+              className="block w-full text-sm"
             />
-            {uploading && <p className="text-sm text-gray-500">Uploading to IPFS…</p>}
+            {uploading && <p className="text-sm text-gray-500">Uploading…</p>}
             {uploadError && <p className="text-sm text-red-600">{uploadError}</p>}
-            <ul className="space-y-2">
-              {evidence.map((item) => (
-                <li key={item.cid} className="rounded border p-3 text-sm">
-                  <div className="font-medium">{item.name}</div>
-                  <div className="break-all text-gray-600">CID: {item.cid}</div>
-                  <div className="break-all text-gray-600">Hash: {item.hash}</div>
-                  <button
-                    type="button"
-                    onClick={() => removeEvidence(item.cid)}
-                    className="mt-1 text-xs text-red-600"
+            {evidence.length > 0 && (
+              <ul className="space-y-2">
+                {evidence.map((item) => (
+                  <li
+                    key={item.cid || item.hash}
+                    className="flex items-center justify-between rounded border px-3 py-2 text-sm"
                   >
-                    Remove
-                  </button>
-                </li>
-              ))}
-            </ul>
+                    <span className="truncate">
+                      {item.name} ({Math.ceil(item.size / 1024)} KB)
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => removeEvidence(item.cid)}
+                      className="ml-2 text-red-600"
+                    >
+                      Remove
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
         )}
 
@@ -294,36 +324,36 @@ export default function ClaimWizard() {
         )}
 
         {step === 'Review' && (
-          <div className="space-y-3 text-sm">
+          <dl className="space-y-2 text-sm">
             <div>
-              <span className="font-medium">Amount:</span> {draft.amount}
+              <dt className="font-medium">Amount</dt>
+              <dd>{draft.amount}</dd>
             </div>
             <div>
-              <span className="font-medium">Policy ID:</span> {draft.policyId}
+              <dt className="font-medium">Policy ID</dt>
+              <dd>{draft.policyId}</dd>
             </div>
             <div>
-              <span className="font-medium">Incident date:</span> {draft.incidentDate}
+              <dt className="font-medium">Incident date</dt>
+              <dd>{draft.incidentDate}</dd>
             </div>
             <div>
-              <span className="font-medium">Details:</span> {draft.details}
+              <dt className="font-medium">Details</dt>
+              <dd>{draft.details}</dd>
             </div>
             <div>
-              <span className="font-medium">Narrative:</span> {draft.narrative}
+              <dt className="font-medium">Narrative</dt>
+              <dd>{draft.narrative}</dd>
             </div>
             <div>
-              <span className="font-medium">Evidence:</span>
-              <ul className="mt-1 space-y-1">
-                {evidence.map((item) => (
-                  <li key={item.cid} className="break-all text-gray-600">
-                    {item.name} — CID {item.cid} — hash {item.hash}
-                  </li>
-                ))}
-              </ul>
+              <dt className="font-medium">Evidence</dt>
+              <dd>{evidence.length} file(s)</dd>
             </div>
-            {submitError && <p className="text-red-600">{submitError}</p>}
-          </div>
+          </dl>
         )}
       </div>
+
+      {submitError && <p className="mt-4 text-sm text-red-600">{submitError}</p>}
 
       <div className="mt-6 flex justify-between">
         <button
@@ -334,16 +364,7 @@ export default function ClaimWizard() {
         >
           Back
         </button>
-        {step === 'Review' ? (
-          <button
-            type="button"
-            onClick={handleSubmit}
-            disabled={submitting}
-            className="rounded bg-blue-600 px-4 py-2 text-sm text-white disabled:opacity-50"
-          >
-            {submitting ? 'Signing…' : 'Sign & submit'}
-          </button>
-        ) : (
+        {stepIndex < STEPS.length - 1 ? (
           <button
             type="button"
             onClick={() => setStepIndex((i) => Math.min(STEPS.length - 1, i + 1))}
@@ -351,6 +372,15 @@ export default function ClaimWizard() {
             className="rounded bg-blue-600 px-4 py-2 text-sm text-white disabled:opacity-50"
           >
             Next
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={handleSubmit}
+            disabled={submitting}
+            className="rounded bg-blue-600 px-4 py-2 text-sm text-white disabled:opacity-50"
+          >
+            {submitting ? 'Submitting…' : 'Submit claim'}
           </button>
         )}
       </div>
