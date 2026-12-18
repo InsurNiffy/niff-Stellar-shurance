@@ -88,6 +88,7 @@ export default function ClaimWizard() {
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [txHash, setTxHash] = useState<string | null>(null);
+  const [sponsored, setSponsored] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const step: Step = STEPS[stepIndex];
@@ -154,15 +155,21 @@ export default function ClaimWizard() {
           details: draft.details,
           narrative: draft.narrative,
           evidence: evidence.map((e) => ({ cid: e.cid, hash: e.hash, name: e.name })),
+          sponsored,
         }),
       });
       if (!buildRes.ok) throw new Error(`Build failed (${buildRes.status})`);
-      const { xdr } = (await buildRes.json()) as { xdr: string };
+      const { xdr, feeBumpXdr } = (await buildRes.json()) as {
+        xdr: string;
+        feeBumpXdr?: string;
+      };
 
       const submitRes = await fetch('/tx/submit', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ xdr }),
+        body: JSON.stringify(
+          feeBumpXdr ? { xdr: feeBumpXdr, feeBump: true } : { xdr },
+        ),
       });
       if (!submitRes.ok) throw new Error(`Submit failed (${submitRes.status})`);
       const result = (await submitRes.json()) as { hash?: string };
@@ -174,7 +181,7 @@ export default function ClaimWizard() {
     } finally {
       setSubmitting(false);
     }
-  }, [draft, evidence, clear]);
+  }, [draft, evidence, clear, sponsored]);
 
   if (txHash) {
     return (
@@ -259,19 +266,21 @@ export default function ClaimWizard() {
               multiple
               onChange={(e) => handleFiles(e.target.files)}
               disabled={uploading}
+              className="block w-full text-sm"
             />
-            {uploading && <p className="text-sm text-gray-500">Uploading to IPFS…</p>}
+            {uploading && <p className="text-sm text-gray-500">Uploading…</p>}
             {uploadError && <p className="text-sm text-red-600">{uploadError}</p>}
             <ul className="space-y-2">
               {evidence.map((item) => (
-                <li key={item.cid} className="rounded border p-3 text-sm">
-                  <div className="font-medium">{item.name}</div>
-                  <div className="break-all text-gray-600">CID: {item.cid}</div>
-                  <div className="break-all text-gray-600">Hash: {item.hash}</div>
+                <li
+                  key={item.cid || item.hash}
+                  className="flex items-center justify-between rounded border px-3 py-2 text-sm"
+                >
+                  <span className="truncate">{item.name}</span>
                   <button
                     type="button"
                     onClick={() => removeEvidence(item.cid)}
-                    className="mt-1 text-xs text-red-600"
+                    className="ml-2 text-xs text-red-600"
                   >
                     Remove
                   </button>
@@ -294,36 +303,32 @@ export default function ClaimWizard() {
         )}
 
         {step === 'Review' && (
-          <div className="space-y-3 text-sm">
-            <div>
+          <div className="space-y-2 text-sm">
+            <p>
               <span className="font-medium">Amount:</span> {draft.amount}
-            </div>
-            <div>
+            </p>
+            <p>
               <span className="font-medium">Policy ID:</span> {draft.policyId}
-            </div>
-            <div>
+            </p>
+            <p>
               <span className="font-medium">Incident date:</span> {draft.incidentDate}
-            </div>
-            <div>
-              <span className="font-medium">Details:</span> {draft.details}
-            </div>
-            <div>
-              <span className="font-medium">Narrative:</span> {draft.narrative}
-            </div>
-            <div>
-              <span className="font-medium">Evidence:</span>
-              <ul className="mt-1 space-y-1">
-                {evidence.map((item) => (
-                  <li key={item.cid} className="break-all text-gray-600">
-                    {item.name} — CID {item.cid} — hash {item.hash}
-                  </li>
-                ))}
-              </ul>
-            </div>
-            {submitError && <p className="text-red-600">{submitError}</p>}
+            </p>
+            <p>
+              <span className="font-medium">Evidence files:</span> {evidence.length}
+            </p>
+            <label className="mt-4 flex items-center gap-2">
+              <input
+                type="checkbox"
+                checked={sponsored}
+                onChange={(e) => setSponsored(e.target.checked)}
+              />
+              <span>Sponsor transaction fee (fee bump)</span>
+            </label>
           </div>
         )}
       </div>
+
+      {submitError && <p className="mt-4 text-sm text-red-600">{submitError}</p>}
 
       <div className="mt-6 flex justify-between">
         <button
@@ -334,16 +339,7 @@ export default function ClaimWizard() {
         >
           Back
         </button>
-        {step === 'Review' ? (
-          <button
-            type="button"
-            onClick={handleSubmit}
-            disabled={submitting}
-            className="rounded bg-blue-600 px-4 py-2 text-sm text-white disabled:opacity-50"
-          >
-            {submitting ? 'Signing…' : 'Sign & submit'}
-          </button>
-        ) : (
+        {stepIndex < STEPS.length - 1 ? (
           <button
             type="button"
             onClick={() => setStepIndex((i) => Math.min(STEPS.length - 1, i + 1))}
@@ -351,6 +347,15 @@ export default function ClaimWizard() {
             className="rounded bg-blue-600 px-4 py-2 text-sm text-white disabled:opacity-50"
           >
             Next
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={handleSubmit}
+            disabled={submitting}
+            className="rounded bg-blue-600 px-4 py-2 text-sm text-white disabled:opacity-50"
+          >
+            {submitting ? 'Submitting…' : 'Submit claim'}
           </button>
         )}
       </div>
