@@ -11,10 +11,20 @@ export interface EvidenceFile {
   lastModified?: number;
 }
 
+export interface OcrClaimFields {
+  incidentDate?: string;
+  incidentLocation?: string;
+  description?: string;
+  amount?: string;
+  policyNumber?: string;
+  claimantName?: string;
+}
+
 interface EvidenceStepProps {
   files: EvidenceFile[];
   onChange: (files: EvidenceFile[]) => void;
   apiBaseUrl?: string;
+  onOcrExtracted?: (fields: OcrClaimFields) => void;
 }
 
 interface UploadResponse {
@@ -31,6 +41,54 @@ function isExpiredDocument(file: EvidenceFile, now: number = Date.now()): boolea
   return now - file.lastModified > MAX_DOCUMENT_AGE_DAYS * MS_PER_DAY;
 }
 
+interface OcrResponse {
+  text?: string;
+  fields?: OcrClaimFields;
+}
+
+const OCR_FIELD_PATTERNS: Array<{
+  key: keyof OcrClaimFields;
+  pattern: RegExp;
+}> = [
+  {
+    key: 'incidentDate',
+    pattern: /(?:date(?:\s+of\s+(?:incident|loss))?|incident\s+date)\s*[:\-]\s*([^\n]+)/i,
+  },
+  {
+    key: 'incidentLocation',
+    pattern: /(?:location|place\s+of\s+(?:incident|loss))\s*[:\-]\s*([^\n]+)/i,
+  },
+  {
+    key: 'amount',
+    pattern: /(?:amount|claim\s+amount|total)\s*[:\-]\s*([^\n]+)/i,
+  },
+  {
+    key: 'policyNumber',
+    pattern: /(?:policy\s*(?:number|no\.?|#))\s*[:\-]\s*([^\n]+)/i,
+  },
+  {
+    key: 'claimantName',
+    pattern: /(?:claimant|name|insured)\s*[:\-]\s*([^\n]+)/i,
+  },
+  {
+    key: 'description',
+    pattern: /(?:description|details|incident\s+description)\s*[:\-]\s*([^\n]+)/i,
+  },
+];
+
+function parseOcrFields(text: string): OcrClaimFields {
+  const fields: OcrClaimFields = {};
+  for (const { key, pattern } of OCR_FIELD_PATTERNS) {
+    const match = text.match(pattern);
+    if (match && match[1]) {
+      const value = match[1].trim();
+      if (value) fields[key] = value;
+    }
+  }
+  return fields;
+}
+}
+
 async function sha256Hex(file: File): Promise<string> {
   const buffer = await file.arrayBuffer();
   const digest = await crypto.subtle.digest('SHA-256', buffer);
@@ -43,10 +101,40 @@ export default function EvidenceStep({
   files,
   onChange,
   apiBaseUrl = '',
+  onOcrExtracted,
 }: EvidenceStepProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [ocrRunning, setOcrRunning] = useState(false);
+  const [ocrFields, setOcrFields] = useState<OcrClaimFields | null>(null);
+
+  const runOcr = useCallback(
+    async (file: File) => {
+      if (!onOcrExtracted) return;
+      setOcrRunning(true);
+      try {
+        const body = new FormData();
+        body.append('file', file);
+        const res = await fetch(`${apiBaseUrl}/ocr/extract`, {
+          method: 'POST',
+          body,
+        });
+        if (!res.ok) return;
+        const data: OcrResponse = await res.json();
+        const fields = data.fields ?? (data.text ? parseOcrFields(data.text) : {});
+        if (Object.keys(fields).length > 0) {
+          setOcrFields(fields);
+          onOcrExtracted(fields);
+        }
+      } catch {
+        // OCR is best-effort; ignore failures so upload still succeeds.
+      } finally {
+        setOcrRunning(false);
+      }
+    },
+    [apiBaseUrl, onOcrExtracted],
+  );
 
   const handleFiles = useCallback(
     async (selected: FileList | null) => {
@@ -79,6 +167,7 @@ export default function EvidenceStep({
             hash: data.hash ?? hash,
             lastModified: file.lastModified,
           });
+          await runOcr(file);
         }
         onChange([...files, ...uploaded]);
       } catch (err) {
@@ -88,7 +177,7 @@ export default function EvidenceStep({
         if (inputRef.current) inputRef.current.value = '';
       }
     },
-    [apiBaseUrl, files, onChange],
+    [apiBaseUrl, files, onChange, runOcr],
   );
 
   const removeFile = (cid: string) => {
@@ -124,6 +213,24 @@ export default function EvidenceStep({
           {uploading ? 'Uploading…' : 'Select files'}
         </button>
       </div>
+
+      {ocrRunning && (
+        <p className="text-sm text-gray-500">
+          Extracting claim details from document…
+        </p>
+      )}
+
+      {ocrFields && (
+        <div className="rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm">
+          <p className="font-medium text-blue-800">
+            Claim fields pre-filled from OCR
+          </p>
+          <p className="text-xs text-blue-700">
+            Review and correct these values in the claim form before
+            submitting.
+          </p>
+        </div>
+      )}
 
       {error && <p className="text-sm text-red-600">{error}</p>}
 
