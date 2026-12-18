@@ -3,6 +3,14 @@
 import { useEffect, useState } from 'react';
 
 interface AppealCountdownBadgeProps {
+  /** Ledger at which the appeal window closes. */
+  appealOpenDeadlineLedger: number;
+  /** Current ledger height. */
+  currentLedger: number;
+  /** Whether the claim is currently in the appeal process. */
+  isAppealing?: boolean;
+  /** Whether the appeal is awaiting second-level review by a senior adjuster. */
+  awaitingSeniorReview?: boolean;
   deadline: string | Date;
   className?: string;
 }
@@ -25,7 +33,10 @@ function formatRemaining(ms: number): string {
 }
 
 export default function AppealCountdownBadge({
-  deadline,
+  appealOpenDeadlineLedger,
+  currentLedger,
+  isAppealing = false,
+  awaitingSeniorReview = false,
   className = '',
 }: AppealCountdownBadgeProps) {
   const deadlineDate = deadline instanceof Date ? deadline : new Date(deadline);
@@ -40,6 +51,22 @@ export default function AppealCountdownBadge({
     }, 1000);
     return () => clearInterval(interval);
   }, [deadlineDate.getTime()]);
+
+  if (isAppealing) {
+    return (
+      <span
+        className="inline-flex items-center gap-1 rounded-full bg-blue-100 px-2.5 py-0.5 text-xs font-medium text-blue-800"
+        role="status"
+        aria-live="polite"
+      >
+        {awaitingSeniorReview
+          ? t('awaitingSeniorReview')
+          : t('appealInProgress')}
+      </span>
+    );
+  }
+
+  const ledgersRemaining = appealOpenDeadlineLedger - currentLedger;
 
   const expired = remainingMs <= 0;
 
