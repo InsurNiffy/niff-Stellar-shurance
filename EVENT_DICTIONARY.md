@@ -33,66 +33,216 @@ tables below, CI fails and prints a diff of the undocumented events.
 | `GovernanceProposalExecuted` | `governance` | `execute` | A governance proposal has been executed. |
 | `OraclePriceUpdated` | `oracle` | `update_price` | The oracle price feed has been updated. |
 
+## Partner webhook delivery
+
+Partners can register webhook endpoints for policy and claim lifecycle events.
+Webhook notifications are delivered when the following events occur:
+
+- **Policy lifecycle:** `PolicyIssued`, `PolicyRenewed`, `PolicyCancelled`
+- **Claim lifecycle:** `ClaimFiled`, `ClaimApproved`, `ClaimRejected`, `ClaimPaid`
+
 > Keep this table in sync with `contracts/niffyinsure/src/events.rs`. The CI
 > validator is the source of truth for completeness; this table is the source
 > of truth for documentation.
 
-## Partner API integration guide
+## Partner API Integration Guide
 
 This section is a step-by-step guide for partners integrating with the NiffyInsure
-REST and GraphQL APIs. It is documentation-only and does not change API behavior,
-schemas, or runtime code.
+REST and GraphQL APIs. It covers credential setup, environment configuration,
+concrete request/response examples, and error handling.
 
-### 1. Obtain credentials and base URLs
+### 1. Obtain credentials
 
-1. Request partner API credentials (client id and secret) from the NiffyInsure
-   partner onboarding team.
-2. Confirm the base URLs for your environment:
-   - REST: `https://api.niffyinsure.example/v1`
-   - GraphQL: `https://api.niffyinsure.example/graphql`
-3. Store credentials in a secret manager; never commit them to source control.
+1. Request a partner API key from the NiffyInsure partner portal.
+2. Store the key in your secret manager; never commit it to source control.
+3. For GraphQL, use the same API key as a bearer token.
 
-### 2. Authenticate requests
+### 2. Configure the environment
 
-1. Exchange your client credentials for a short-lived access token using the
-   token endpoint.
-2. Send the token on every request as `Authorization: Bearer <token>`.
-3. Refresh the token before it expires and handle `401` responses by
-   re-authenticating once before failing the request.
+Set the following environment variables in your deployment:
 
-### 3. Integrate with the REST API
+```bash
+export NIFFY_API_BASE_URL="https://api.niffyinsure.example"
+export NIFFY_GRAPHQL_URL="https://api.niffyinsure.example/graphql"
+export NIFFY_API_KEY="<your-partner-api-key>"
+```
 
-1. List policies with `GET /policies` and filter by holder or status using query
-   parameters.
-2. Create or renew a policy with `POST /policies` and `POST /policies/{id}/renew`,
-   sending JSON bodies that match the documented request schema.
-3. File a claim with `POST /policies/{id}/claims`, including the evidence hashes
-   described in the `ClaimFiled` event entry above.
-4. Poll or subscribe to claim status via `GET /claims/{id}` and handle the
-   `ClaimApproved`, `ClaimRejected`, and `ClaimPaid` transitions.
-5. Respect rate limits and retry idempotent `GET` requests with exponential
-   backoff on `429` and `5xx` responses.
+Use a separate key per environment (sandbox vs. production).
 
-### 4. Integrate with the GraphQL API
+### 3. Authenticate requests
 
-1. Send `POST` requests to the GraphQL endpoint with a JSON body containing
-   `query` and optional `variables`.
-2. Fetch policies and claims in a single round trip by selecting only the fields
-   your integration needs.
-3. Use variables for all dynamic inputs instead of string interpolation.
-4. Inspect the `errors` array in every response; a `200` status can still carry
-   GraphQL-level errors.
-5. Use pagination arguments (`first`, `after`) for list fields and handle
-   `hasNextPage`/`endCursor` in your sync loop.
+All REST and GraphQL requests must include the API key in the
+`Authorization` header:
 
-### 5. Handle events and webhooks
+```http
+Authorization: Bearer <your-partner-api-key>
+Content-Type: application/json
+```
+
+### 4. REST API integration
+
+#### 4.1 List policies
+
+```http
+GET /v1/policies?holder=<holder-address>
+Authorization: Bearer <your-partner-api-key>
+```
+
+Example response:
+
+```json
+{
+  "data": [
+    {
+      "id": "pol_123",
+      "holder": "GABC...",
+      "status": "active",
+      "premium": "1000000"
+    }
+  ],
+  "next_cursor": null
+}
+```
+
+#### 4.2 File a claim
+
+```http
+POST /v1/claims
+Authorization: Bearer <your-partner-api-key>
+Content-Type: application/json
+
+{
+  "policy_id": "pol_123",
+  "amount": "500000",
+  "evidence": ["sha256:abc123..."]
+}
+```
+
+Example response:
+
+```json
+{
+  "id": "clm_456",
+  "policy_id": "pol_123",
+  "status": "filed",
+  "amount": "500000"
+}
+```
+
+### 5. GraphQL API integration
+
+Send a `POST` request to `NIFFY_GRAPHQL_URL` with a JSON body containing
+`query` and optional `variables`.
+
+#### 5.1 Query a policy
+
+```graphql
+query GetPolicy($id: ID!) {
+  policy(id: $id) {
+    id
+    holder
+    status
+    premium
+  }
+}
+```
+
+Request body:
+
+```json
+{
+  "query": "query GetPolicy($id: ID!) { policy(id: $id) { id holder status premium } }",
+  "variables": { "id": "pol_123" }
+}
+```
+
+Example response:
+
+```json
+{
+  "data": {
+    "policy": {
+      "id": "pol_123",
+      "holder": "GABC...",
+      "status": "active",
+      "premium": "1000000"
+    }
+  }
+}
+```
+
+#### 5.2 File a claim mutation
+
+```graphql
+mutation FileClaim($input: FileClaimInput!) {
+  fileClaim(input: $input) {
+    id
+    status
+    amount
+  }
+}
+```
+
+Request body:
+
+```json
+{
+  "query": "mutation FileClaim($input: FileClaimInput!) { fileClaim(input: $input) { id status amount } }",
+  "variables": {
+    "input": {
+      "policyId": "pol_123",
+      "amount": "500000",
+      "evidence": ["sha256:abc123..."]
+    }
+  }
+}
+```
+
+### 6. Error handling
+
+REST errors use standard HTTP status codes and a JSON body:
+
+```json
+{
+  "error": {
+    "code": "invalid_request",
+    "message": "policy_id is required",
+    "request_id": "req_789"
+  }
+}
+```
+
+GraphQL errors are returned in the `errors` array alongside `data`:
+
+```json
+{
+  "data": null,
+  "errors": [
+    {
+      "message": "Policy not found",
+      "extensions": { "code": "NOT_FOUND" }
+    }
+  ]
+}
+```
+
+Guidance:
+
+- Retry `429` and `5xx` responses with exponential backoff and jitter.
+- Do not retry `4xx` validation errors; fix the request payload instead.
+- Log the `request_id` from REST errors and the `extensions.code` from GraphQL
+  errors when contacting partner support.
+- Treat `401`/`403` as credential or permission issues and verify the API key
+  and environment configuration before retrying.
+
+### 7. Handle events and webhooks
 
 1. Map contract events from the Event entries table above to your internal
    state machine (for example, `PolicyIssued` -> active policy).
 2. Deduplicate events by their transaction hash and event index.
 3. Treat event delivery as at-least-once and make handlers idempotent.
 
-### 6. Test before going live
+### 8. Test before going live
 
 1. Exercise the full policy -> claim -> payout flow against the sandbox
    environment for both REST and GraphQL.
