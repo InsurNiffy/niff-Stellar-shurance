@@ -26,6 +26,8 @@ export interface EnvConfig {
     networkPassphrase: string;
     contractId: string;
     simulationTimeoutMs: number;
+    horizonUrl: string;
+    horizonStreamEnabled: boolean;
   };
   security: {
     corsOrigins: string[];
@@ -42,6 +44,7 @@ const env = getRuntimeEnv();
 
 const DEFAULT_SOROBAN_SIMULATION_TIMEOUT_MS = 5000;
 const DEFAULT_HSTS_MAX_AGE_SECONDS = 31536000;
+const DEFAULT_HORIZON_URL = 'https://horizon.stellar.org';
 
 const DEFAULT_CSP_SCRIPT_SRC = ["'self'", 'https://cdn.jsdelivr.net'];
 const DEFAULT_CSP_CONNECT_SRC = [
@@ -66,6 +69,13 @@ function resolveSimulationTimeoutMs(value: unknown): number {
     return DEFAULT_SOROBAN_SIMULATION_TIMEOUT_MS;
   }
   return parsed;
+}
+
+function resolveHorizonUrl(value: unknown): string {
+  if (typeof value === 'string' && value.trim() !== '') {
+    return value.trim();
+  }
+  return DEFAULT_HORIZON_URL;
 }
 
 function parseList(value: unknown, fallback: string[]): string[] {
@@ -130,6 +140,11 @@ export const config: EnvConfig = {
     contractId: env.CONTRACT_ID,
     simulationTimeoutMs: resolveSimulationTimeoutMs(
       (env as Record<string, unknown>).SOROBAN_SIMULATION_TIMEOUT_MS,
+    ),
+    horizonUrl: resolveHorizonUrl((env as Record<string, unknown>).HORIZON_URL),
+    horizonStreamEnabled: parseBoolean(
+      (env as Record<string, unknown>).HORIZON_STREAM_ENABLED,
+      true,
     ),
   },
   security: {

@@ -10,9 +10,11 @@ on:
       - main
     paths:
       - 'docs/ops/alert-review-log.md'
+      - 'docs/ops/penetration-test-log.md'
   pull_request:
     paths:
       - 'docs/ops/alert-review-log.md'
+      - 'docs/ops/penetration-test-log.md'
 
 permissions:
   contents: read
@@ -36,6 +38,12 @@ jobs:
           else
             CHECKLIST="- [ ] Review alert fatigue process (doc not found: $PROCESS_DOC)"
           fi
+          PENTEST_DOC="docs/ops/penetration-test-process.md"
+          if [ -f "$PENTEST_DOC" ]; then
+            PENTEST_CHECKLIST=$(cat "$PENTEST_DOC")
+          else
+            PENTEST_CHECKLIST="- [ ] Schedule quarterly external penetration test (doc not found: $PENTEST_DOC)"
+          fi
           {
             echo "## Quarterly Alert Review"
             echo ""
@@ -45,9 +53,17 @@ jobs:
             echo ""
             echo "$CHECKLIST"
             echo ""
+            echo "## Quarterly Penetration Test"
+            echo ""
+            echo "This is the automated quarterly external penetration test reminder for the API and frontend application."
+            echo ""
+            echo "### Checklist"
+            echo ""
+            echo "$PENTEST_CHECKLIST"
+            echo ""
             echo "### Completion"
             echo ""
-            echo "Update \`docs/ops/alert-review-log.md\` with the review outcome. This issue will be closed automatically when that file is updated."
+            echo "Update \`docs/ops/alert-review-log.md\` and \`docs/ops/penetration-test-log.md\` with the review and test outcomes. This issue will be closed automatically when those files are updated."
           } > issue_body.md
           echo "body_path=issue_body.md" >> "$GITHUB_OUTPUT"
 

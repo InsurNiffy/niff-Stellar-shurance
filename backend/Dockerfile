@@ -34,5 +34,7 @@ EXPOSE 3000
 HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 \
   CMD wget --no-verbose --tries=1 --spider http://localhost:${PORT}/api/health || exit 1
 
-# Single image, multiple process roles selected via PROCESS_ROLE (api|worker|indexer)
-CMD ["sh", "-c", "case \"$PROCESS_ROLE\" in worker) exec node dist/worker ;; indexer) exec node dist/indexer ;; *) exec node dist/main ;; esac"]
+# Single image, multiple process roles selected via PROCESS_ROLE (api|worker|indexer|seed)
+# The seed role runs the local development seed script (dist/scripts/seed) and is
+# intended for local/dev environments only; it refuses to run when NODE_ENV=production.
+CMD ["sh", "-c", "case \"$PROCESS_ROLE\" in worker) exec node dist/worker ;; indexer) exec node dist/indexer ;; seed) exec node dist/scripts/seed ;; *) exec node dist/main ;; esac"]
