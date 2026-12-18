@@ -148,10 +148,29 @@ export default function AdminClaimsPage() {
   const [exportStartDate, setExportStartDate] = useState<string>("");
   const [exportEndDate, setExportEndDate] = useState<string>("");
 
+  const loadRevenue = useCallback(async () => {
+    setRevenueLoading(true);
+    setRevenueError(null);
+    try {
+      const data = await api.get<RevenueEntry[]>('/admin/revenue');
+      setRevenue(data);
+    } catch (err) {
+      setRevenueError(
+        err instanceof Error ? err.message : 'Failed to load revenue report',
+      );
+    } finally {
+      setRevenueLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
     const interval = setInterval(() => setNow(Date.now()), 60 * 1000);
     return () => clearInterval(interval);
   }, []);
+
+  useEffect(() => {
+    void loadRevenue();
+  }, [loadRevenue]);
 
   const breachedClaims = useMemo(
     () => claims.filter((claim) => isSlaBreached(claim, now)),
@@ -168,6 +187,30 @@ export default function AdminClaimsPage() {
     for (const claim of activeAlerts) {
       if (!grouped[claim.adjuster]) {
         grouped[claim.adjuster] = [];
+      }
+      grouped[claim.adjuster].push(claim);
+    }
+    return grouped;
+  }, [activeAlerts]);
+
+  const handleAction = useCallback(
+    async (claim: DisputedClaim, action: ClaimAction) => {
+      setPendingId(claim.id);
+      setError(null);
+      try {
+        const updated = await api.post<DisputedClaim>(
+          `/admin/claims/${claim.id}/${action}`,
+          {},
+        );
+        setClaims((prev) =>
+          prev.map((item) => (item.id === claim.id ? updated : item)),
+        );
+      } catch (err) {
+        setError(
+          err instanceof Error ? err.message : `Failed to ${action} claim`,
+        );
+      } finally {
+        setPendingId(null);
       }
       grouped[claim.adjuster].push(claim);
     }
@@ -207,6 +250,48 @@ export default function AdminClaimsPage() {
     document.body.removeChild(link);
     URL.revokeObjectURL(url);
   };
+
+  const productTypes = useMemo(
+    () => Array.from(new Set(revenue.map((entry) => entry.productType))).sort(),
+    [revenue],
+  );
+
+  const filteredRevenue = useMemo(() => {
+    return revenue.filter((entry) => {
+      if (productType !== 'all' && entry.productType !== productType) {
+        return false;
+      }
+      const entryDate = entry.date.slice(0, 10);
+      if (startDate && entryDate < startDate) {
+        return false;
+      }
+      if (endDate && entryDate > endDate) {
+        return false;
+      }
+      return true;
+    });
+  }, [revenue, productType, startDate, endDate]);
+
+  const revenueTotal = useMemo(
+    () => filteredRevenue.reduce((sum, entry) => sum + entry.amount, 0),
+    [filteredRevenue],
+  );
+
+  const handleExportCsv = useCallback(() => {
+    downloadFile(
+      'revenue-report.csv',
+      toCsv(filteredRevenue),
+      'text/csv;charset=utf-8;',
+    );
+  }, [filteredRevenue]);
+
+  const handleExportJson = useCallback(() => {
+    downloadFile(
+      'revenue-report.json',
+      JSON.stringify(filteredRevenue, null, 2),
+      'application/json',
+    );
+  }, [filteredRevenue]);
 
   return (
     <main className="mx-auto max-w-5xl p-6">
@@ -279,69 +364,155 @@ export default function AdminClaimsPage() {
                           {claim.id} — {STATUS_LABELS[claim.status]} for{" "}
                           {formatDuration(hours)} (SLA {threshold}h)
                         </span>
-                        <button
-                          type="button"
-                          className="rounded border border-red-400 px-2 py-0.5 text-xs"
-                          onClick={() =>
-                            setDismissedAlerts((prev) => ({
-                              ...prev,
-                              [claim.id]: true,
-                            }))
-                          }
-                        >
-                          Dismiss
-                        </button>
-                      </li>
-                    );
-                  })}
-                </ul>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
+                      </td>
+                      <td className="px-4 py-3 text-slate-500">
+                        {new Date(claim.createdAt).toLocaleString()}
+                      </td>
+                      <td className="px-4 py-3">
+                        <div className="flex justify-end gap-2">
+                          <button
+                            type="button"
+                            disabled={busy || claim.status === 'resolved'}
+                            onClick={() => void handleAction(claim, 'resolve')}
+                            className="rounded-md bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
+                          >
+                            Resolve
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy || claim.status === 'frozen'}
+                            onClick={() => void handleAction(claim, 'freeze')}
+                            className="rounded-md bg-slate-700 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
+                          >
+                            Freeze
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
 
-      <section aria-label="Claims">
-        <table className="w-full border-collapse text-left text-sm">
-          <thead>
-            <tr className="border-b">
-              <th className="py-2 pr-4">Claim</th>
-              <th className="py-2 pr-4">Claimant</th>
-              <th className="py-2 pr-4">Adjuster</th>
-              <th className="py-2 pr-4">Status</th>
-              <th className="py-2 pr-4">Time in state</th>
-              <th className="py-2 pr-4">SLA</th>
-            </tr>
-          </thead>
-          <tbody>
-            {claims.map((claim) => {
-              const hours = getTimeInStateHours(claim, now);
-              const threshold = SLA_THRESHOLDS_HOURS[claim.status];
-              const breached = isSlaBreached(claim, now);
-              return (
-                <tr key={claim.id} className="border-b">
-                  <td className="py-2 pr-4 font-mono">{claim.id}</td>
-                  <td className="py-2 pr-4">{claim.claimant}</td>
-                  <td className="py-2 pr-4">{claim.adjuster}</td>
-                  <td className="py-2 pr-4">{STATUS_LABELS[claim.status]}</td>
-                  <td className="py-2 pr-4">{formatDuration(hours)}</td>
-                  <td className="py-2 pr-4">
-                    {breached ? (
-                      <span className="rounded bg-red-100 px-2 py-0.5 text-xs font-medium text-red-800">
-                        Breached ({threshold}h)
-                      </span>
-                    ) : (
-                      <span className="rounded bg-green-100 px-2 py-0.5 text-xs font-medium text-green-800">
-                        Within SLA ({threshold}h)
-                      </span>
-                    )}
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </section>
-    </main>
+        <section className="space-y-4 rounded-lg border border-slate-200 p-4">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <h2 className="text-lg font-semibold">Revenue Report</h2>
+              <p className="text-sm text-slate-500">
+                Filter revenue by product type and date range, then export.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <label htmlFor="revenue-product" className="text-sm text-slate-600">
+                Product
+              </label>
+              <select
+                id="revenue-product"
+                value={productType}
+                onChange={(event) => setProductType(event.target.value)}
+                className="rounded-md border border-slate-300 px-3 py-1.5 text-sm"
+              >
+                <option value="all">All</option>
+                {productTypes.map((type) => (
+                  <option key={type} value={type}>
+                    {type}
+                  </option>
+                ))}
+              </select>
+              <label htmlFor="revenue-start" className="text-sm text-slate-600">
+                From
+              </label>
+              <input
+                id="revenue-start"
+                type="date"
+                value={startDate}
+                onChange={(event) => setStartDate(event.target.value)}
+                className="rounded-md border border-slate-300 px-3 py-1.5 text-sm"
+              />
+              <label htmlFor="revenue-end" className="text-sm text-slate-600">
+                To
+              </label>
+              <input
+                id="revenue-end"
+                type="date"
+                value={endDate}
+                onChange={(event) => setEndDate(event.target.value)}
+                className="rounded-md border border-slate-300 px-3 py-1.5 text-sm"
+              />
+              <button
+                type="button"
+                onClick={handleExportCsv}
+                disabled={filteredRevenue.length === 0}
+                className="rounded-md border border-slate-300 px-3 py-1.5 text-sm hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                Export CSV
+              </button>
+              <button
+                type="button"
+                onClick={handleExportJson}
+                disabled={filteredRevenue.length === 0}
+                className="rounded-md border border-slate-300 px-3 py-1.5 text-sm hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                Export JSON
+              </button>
+            </div>
+          </div>
+
+          {revenueError && (
+            <div
+              role="alert"
+              className="rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700"
+            >
+              {revenueError}
+            </div>
+          )}
+
+          {revenueLoading ? (
+            <p className="text-sm text-slate-500">Loading revenue report…</p>
+          ) : filteredRevenue.length === 0 ? (
+            <p className="text-sm text-slate-500">
+              No revenue entries match these filters.
+            </p>
+          ) : (
+            <div className="overflow-x-auto rounded-lg border border-slate-200">
+              <table className="min-w-full divide-y divide-slate-200 text-sm">
+                <thead className="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500">
+                  <tr>
+                    <th className="px-4 py-3">Product Type</th>
+                    <th className="px-4 py-3">Date</th>
+                    <th className="px-4 py-3 text-right">Amount</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {filteredRevenue.map((entry) => (
+                    <tr key={entry.id}>
+                      <td className="px-4 py-3">{entry.productType}</td>
+                      <td className="px-4 py-3 text-slate-500">
+                        {new Date(entry.date).toLocaleDateString()}
+                      </td>
+                      <td className="px-4 py-3 text-right">
+                        {entry.amount.toFixed(2)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+                <tfoot className="bg-slate-50 font-medium">
+                  <tr>
+                    <td className="px-4 py-3" colSpan={2}>
+                      Total
+                    </td>
+                    <td className="px-4 py-3 text-right">
+                      {revenueTotal.toFixed(2)}
+                    </td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+          )}
+        </section>
+      </div>
+    </AdminRoleGuard>
   );
 }
