@@ -16,6 +16,19 @@ export const metadata: Metadata = {
   description: 'Handsoff frontend application',
 };
 
+const contentSecurityPolicy = [
+  "default-src 'self'",
+  "script-src 'self'",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob:",
+  "font-src 'self' data:",
+  "connect-src 'self'",
+  "frame-ancestors 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+  "object-src 'none'",
+].join('; ');
+
 export default async function RootLayout({
   children,
   params,
@@ -28,6 +41,9 @@ export default async function RootLayout({
 
   return (
     <html lang={locale} suppressHydrationWarning>
+      <head>
+        <meta httpEquiv="Content-Security-Policy" content={contentSecurityPolicy} />
+      </head>
       <body className={inter.variable}>
         <NextIntlClientProvider locale={locale} messages={messages}>
           <ThemeProvider>
@@ -42,6 +58,46 @@ export default async function RootLayout({
             </QueryProvider>
           </ThemeProvider>
         </NextIntlClientProvider>
+        <script
+          dangerouslySetInnerHTML={{
+            __html: `
+              (function () {
+                if (typeof window === 'undefined' || !('serviceWorker' in navigator) || !('PushManager' in window)) return;
+                var isMobilePwa = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+                if (!isMobilePwa) return;
+                window.addEventListener('load', function () {
+                  navigator.serviceWorker.register('/sw.js').then(function (registration) {
+                    if (!('Notification' in window)) return;
+                    var requestPermission = function () {
+                      return Notification.requestPermission().then(function (permission) {
+                        if (permission !== 'granted') return;
+                        return registration.pushManager.getSubscription().then(function (existing) {
+                          if (existing) return existing;
+                          return registration.pushManager.subscribe({ userVisibleOnly: true });
+                        }).then(function (subscription) {
+                          if (!subscription) return;
+                          try {
+                            localStorage.setItem('handsoff.pushSubscription', JSON.stringify(subscription));
+                          } catch (e) {}
+                          return fetch('/api/push/subscribe', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify(subscription),
+                          }).catch(function () {});
+                        });
+                      });
+                    };
+                    if (Notification.permission === 'granted') {
+                      requestPermission();
+                    } else if (Notification.permission === 'default') {
+                      requestPermission();
+                    }
+                  }).catch(function () {});
+                });
+              })();
+            `,
+          }}
+        />
       </body>
     </html>
   );

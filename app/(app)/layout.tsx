@@ -11,6 +11,7 @@ import {
 
 const STORAGE_KEY = 'wallet.session';
 const NOTIFICATIONS_STORAGE_KEY = 'notifications.read';
+const PUSH_SUBSCRIPTION_KEY = 'push.subscription';
 
 // App-configured network. Wallet-reported passphrase is compared against this.
 const APP_NETWORK_PASSPHRASE = WalletNetwork.TESTNET;
@@ -96,6 +97,69 @@ function initKit() {
 function detectMismatch(walletPassphrase: string | undefined | null): boolean {
   if (!walletPassphrase) return false;
   return walletPassphrase !== APP_NETWORK_PASSPHRASE;
+}
+
+// Web Push support is only relevant for mobile PWA installs.
+function isMobilePwa(): boolean {
+  if (typeof window === 'undefined') return false;
+  const isMobile = /Android|iPhone|iPad|iPod/i.test(window.navigator.userAgent);
+  const isStandalone =
+    window.matchMedia?.('(display-mode: standalone)').matches ||
+    (window.navigator as Navigator & { standalone?: boolean }).standalone === true;
+  return isMobile && isStandalone;
+}
+
+function urlBase64ToUint8Array(base64String: string): Uint8Array {
+  const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+  const raw = window.atob(base64);
+  const output = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i += 1) {
+    output[i] = raw.charCodeAt(i);
+  }
+  return output;
+}
+
+function persistPushSubscription(subscription: PushSubscription) {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(PUSH_SUBSCRIPTION_KEY, JSON.stringify(subscription));
+  } catch {
+    // Storage may be unavailable (private mode); ignore persistence failure.
+  }
+}
+
+async function registerPushSubscription(): Promise<void> {
+  if (typeof window === 'undefined') return;
+  if (!isMobilePwa()) return;
+  if (!('serviceWorker' in navigator) || !('PushManager' in window)) return;
+  if (typeof Notification === 'undefined') return;
+
+  const vapidPublicKey = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY;
+  if (!vapidPublicKey) return;
+
+  try {
+    const permission =
+      Notification.permission === 'default'
+        ? await Notification.requestPermission()
+        : Notification.permission;
+    if (permission !== 'granted') return;
+
+    const registration = await navigator.serviceWorker.register('/sw.js');
+    await navigator.serviceWorker.ready;
+
+    const existing = await registration.pushManager.getSubscription();
+    const subscription =
+      existing ??
+      (await registration.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: urlBase64ToUint8Array(vapidPublicKey),
+      }));
+
+    persistPushSubscription(subscription);
+  } catch {
+    // Push setup is best-effort; never block the app on failure.
+  }
 }
 
 export default function AppLayout({ children }: { children: React.ReactNode }) {
@@ -201,6 +265,11 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
   // Restore persisted read state for notifications.
   useEffect(() => {
     setReadIds(readReadIds());
+  }, []);
+
+  // Register the service worker and push subscription for mobile PWA users.
+  useEffect(() => {
+    void registerPushSubscription();
   }, []);
 
   const markAsRead = useCallback((id: string) => {

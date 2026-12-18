@@ -80,6 +80,12 @@ function getPathnameLocale(pathname: string): string | undefined {
   return isSupportedLocale(segment) ? segment : undefined;
 }
 
+function applySecurityHeaders(response: NextResponse): NextResponse {
+  response.headers.set('Content-Security-Policy', CSP_HEADER);
+  response.headers.set('Report-To', REPORT_TO_HEADER);
+  return response;
+}
+
 export function middleware(request: NextRequest) {
   const { pathname, search } = request.nextUrl;
   const pathnameLocale = getPathnameLocale(pathname);
@@ -92,16 +98,14 @@ export function middleware(request: NextRequest) {
 
     const redirectResponse = NextResponse.redirect(redirectUrl);
     redirectResponse.cookies.set(LOCALE_COOKIE, locale, { path: '/', sameSite: 'lax' });
-    return redirectResponse;
+    return applySecurityHeaders(redirectResponse);
   }
 
   const response = NextResponse.next();
 
-  response.headers.set('Content-Security-Policy', CSP_HEADER);
-  response.headers.set('Report-To', REPORT_TO_HEADER);
   response.cookies.set(LOCALE_COOKIE, pathnameLocale, { path: '/', sameSite: 'lax' });
 
-  return response;
+  return applySecurityHeaders(response);
 }
 
 export const config = {
