@@ -1,24 +1,21 @@
-# NiffyInsur
+# Notifications
 
-Decentralized insurance platform built on the Stellar/Soroban blockchain.
+## Batch digest notifications for low-priority updates
 
-## Setup
+Low-priority notification updates are no longer sent as individual emails. Instead, they are grouped into a single digest notification so recipients receive one consolidated message rather than many separate emails.
 
-```bash
-# 1. Clone
-git clone https://github.com/your-org/niff-Stellar-shurance.git && cd niff-Stellar-shurance
+### Digest frequency configuration
 
-# 2. Install
-cp frontend/.env.example frontend/.env.local   # fill in values
-cd frontend && npm install
+The digest frequency is configurable and supports two modes:
 
-# 3. Run
-npm run dev
-```
+- `daily` — low-priority updates are batched and delivered once per day.
+- `weekly` — low-priority updates are batched and delivered once per week.
 
-Open [http://localhost:3000](http://localhost:3000).
+Set the digest frequency to either `daily` or `weekly` to control how often low-priority updates are delivered.
 
-## Requirements
+### Non-low-priority notifications
+
+Notifications that are not classified as low-priority continue to be delivered individually, preserving the existing notification behavior. Only low-priority updates are batched into digests.
 
 - Node.js `>=22` (see `.nvmrc`)
 - npm `>=10`
@@ -302,6 +299,8 @@ Step-by-step response procedures for the top 10 likely production incidents.
 
 ## Handsoff notes
 
+<!-- handsoff-issue-2086 -->
+- #2086: feat: admin dashboard with KPI overview
 <!-- handsoff-issue-1489 -->
 - #1489: Backend — Support center: tickets, replies, captcha and FAQ
 <!-- handsoff-issue-1490 -->
@@ -357,17 +356,6 @@ Step-by-step response procedures for the top 10 likely production incidents.
 <!-- handsoff-issue-1619 -->
 - #1619: Backend: SSE real-time updates — Redis pub/sub for multi-instanc
 
-` (apply to this umbrella and all linked issues)
-  - All linked issues must link back to this umbrella (#1706)
-  - Scope covers all layers: contract, backend, frontend
-  - Linked work:
-    - Contract: status history log, keeper entrypoints, withdraw claim
-    - Backend: policy expiry keeper, appeal finalize keeper, claim discussion threads
-    - Frontend: discussion thread UI, TxStatusDialog
-
-<!-- handsoff-issue-1619 -->
-- #1619: Backend: SSE real-time updates — Redis pub/sub for multi-instanc
-
 <!-- handsoff-issue-1782 -->
 - #1782: C-14 Contract — External calculator integration with ABI check and fallback
 
@@ -412,3 +400,4 @@ Step-by-step response procedures for the top 10 likely production incidents.
 
 <!-- handsoff-issue-2118 -->
 - #2118: feat: IP allowlist for admin panel access
+
