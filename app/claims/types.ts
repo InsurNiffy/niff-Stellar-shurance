@@ -22,6 +22,21 @@ export interface ClaimVoteTally {
   total: number;
 }
 
+/**
+ * Internal note left on a claim by a staff member (e.g. an adjuster).
+ * Notes are staff-only and must never be exposed to claimants.
+ */
+export interface ClaimNote {
+  id: string;
+  claimId: string;
+  /** ID of the staff member who authored the note. */
+  authorId: string;
+  /** Display name of the staff member who authored the note. */
+  authorName: string;
+  body: string;
+  createdAt: string;
+}
+
 export interface Claim {
   id: string;
   policyId: string;
@@ -34,6 +49,8 @@ export interface Claim {
   /** ISO-8601 timestamp of the voting deadline. */
   deadline: string;
   createdAt: string;
+  /** Internal staff-only notes thread, ordered oldest to newest. */
+  notes?: ClaimNote[];
 }
 
 export interface ClaimsFilters {

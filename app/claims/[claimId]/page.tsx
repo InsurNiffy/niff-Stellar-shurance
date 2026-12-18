@@ -18,6 +18,13 @@ const STATUS_STEPS: ClaimStatus[] = [
   "Rejected",
 ];
 
+interface ClaimNote {
+  id: string;
+  author: string;
+  body: string;
+  createdAt: string;
+}
+
 function isWithinAppealWindow(rejectedAt?: string | number): boolean {
   if (!rejectedAt) return false;
   const ts = typeof rejectedAt === "number" ? rejectedAt : Date.parse(rejectedAt);
@@ -33,11 +40,16 @@ export default function ClaimDetailPage({
   const { claimId } = params;
   const { claims, isLoading, error, refresh } = useClaims();
   const [now, setNow] = useState(() => Date.now());
+  const [notes, setNotes] = useState<ClaimNote[]>([]);
+  const [noteDraft, setNoteDraft] = useState("");
 
   const claim = useMemo(
     () => claims?.find((c) => String(c.id) === claimId),
     [claims, claimId],
   );
+
+  // Internal notes are staff-only; claimants must never see them.
+  const isStaff = Boolean(claim?.isStaff);
 
   // Poll for live tally updates while the claim is still being voted on.
   useEffect(() => {
@@ -75,6 +87,22 @@ export default function ClaimDetailPage({
     isWithinAppealWindow(claim.rejectedAt);
 
   const currentStep = STATUS_STEPS.indexOf(claim.status);
+
+  const handleAddNote = (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const body = noteDraft.trim();
+    if (!body || !isStaff) return;
+    setNotes((prev) => [
+      ...prev,
+      {
+        id: `${Date.now()}-${prev.length}`,
+        author: "You",
+        body,
+        createdAt: new Date().toISOString(),
+      },
+    ]);
+    setNoteDraft("");
+  };
 
   return (
     <div className="space-y-8">
@@ -138,6 +166,63 @@ export default function ClaimDetailPage({
           })}
         </ol>
       </section>
+
+      {isStaff && (
+        <section aria-labelledby="notes-heading" className="space-y-3">
+          <h2 id="notes-heading" className="text-lg font-medium">
+            Internal notes
+          </h2>
+          <p className="text-sm text-muted-foreground">
+            Visible to staff members only.
+          </p>
+
+          {notes.length === 0 ? (
+            <p className="text-sm text-muted-foreground">
+              No internal notes yet.
+            </p>
+          ) : (
+            <ol className="space-y-3">
+              {notes.map((note) => (
+                <li
+                  key={note.id}
+                  className="rounded-md border border-border p-3 text-sm"
+                >
+                  <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+                    <span className="font-medium text-foreground">
+                      {note.author}
+                    </span>
+                    <time dateTime={note.createdAt}>
+                      {new Date(note.createdAt).toLocaleString()}
+                    </time>
+                  </div>
+                  <p className="mt-2 whitespace-pre-wrap">{note.body}</p>
+                </li>
+              ))}
+            </ol>
+          )}
+
+          <form onSubmit={handleAddNote} className="space-y-2">
+            <label htmlFor="claim-note" className="sr-only">
+              Add internal note
+            </label>
+            <textarea
+              id="claim-note"
+              value={noteDraft}
+              onChange={(e) => setNoteDraft(e.target.value)}
+              rows={3}
+              placeholder="Add an internal note…"
+              className="w-full rounded-md border border-border bg-background p-2 text-sm"
+            />
+            <button
+              type="submit"
+              disabled={!noteDraft.trim()}
+              className="rounded-md border border-primary bg-primary/10 px-3 py-1.5 text-sm font-medium text-foreground disabled:opacity-50"
+            >
+              Post note
+            </button>
+          </form>
+        </section>
+      )}
     </div>
   );
 }
