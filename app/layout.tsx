@@ -15,6 +15,19 @@ export const metadata: Metadata = {
   description: 'Handsoff frontend application',
 };
 
+const contentSecurityPolicy = [
+  "default-src 'self'",
+  "script-src 'self'",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob:",
+  "font-src 'self' data:",
+  "connect-src 'self'",
+  "frame-ancestors 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+  "object-src 'none'",
+].join('; ');
+
 export default async function RootLayout({
   children,
   params,
@@ -27,6 +40,9 @@ export default async function RootLayout({
 
   return (
     <html lang={locale} suppressHydrationWarning>
+      <head>
+        <meta httpEquiv="Content-Security-Policy" content={contentSecurityPolicy} />
+      </head>
       <body className={inter.variable}>
         <NextIntlClientProvider locale={locale} messages={messages}>
           <ThemeProvider>

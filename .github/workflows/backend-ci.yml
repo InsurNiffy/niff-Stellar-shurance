@@ -34,6 +34,9 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Dependency vulnerability scan
+        run: npm audit --audit-level=high
+
       - name: Lint
         run: npm run lint --if-present
 
@@ -42,6 +45,19 @@ jobs:
 
       - name: Run tests
         run: npm test --if-present
+
+      - name: Run database migrations (with retry on lock timeout)
+        run: |
+          for i in $(seq 1 5); do
+            if npm run db:migrate --if-present; then
+              echo "Migration succeeded on attempt $i"
+              exit 0
+            fi
+            echo "Migration attempt $i failed, retrying in 5s..."
+            sleep 5
+          done
+          echo "Migration failed after 5 attempts" >&2
+          exit 1
 
       - name: Build
         run: npm run build --if-present

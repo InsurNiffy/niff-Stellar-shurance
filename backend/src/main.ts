@@ -11,6 +11,7 @@ import { TransformInterceptor } from "./common/interceptors/transform.intercepto
 import helmet from "helmet";
 import { ConfigService } from "@nestjs/config";
 import { RequestContextMiddleware } from "./common/middleware/request-context.middleware";
+import { ImpersonationMiddleware } from "./auth/middleware/impersonation.middleware";
 import type { Request, Response, NextFunction } from "express";
 import { loadNetworkConfig } from "./config/network.config";
 import { rpc as SorobanRpc } from "@stellar/stellar-sdk";
@@ -222,6 +223,10 @@ async function bootstrap() {
   // Middleware
   const requestCtx = app.get(RequestContextMiddleware);
   app.use(requestCtx.use.bind(requestCtx));
+
+  // Impersonation (support agents viewing as a policyholder).
+  const impersonation = app.get(ImpersonationMiddleware);
+  app.use(impersonation.use.bind(impersonation));
 
   // Validation
   app.useGlobalPipes(
