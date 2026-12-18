@@ -65,6 +65,20 @@ Copy `frontend/.env.example` → `frontend/.env.local`.
 - All other variables are **server-only** — never import them in Client Components.
   Use `import '@/lib/server-guard'` at the top of server-only modules to enforce this at build time.
 
+## Local Development Seed Data
+
+To populate your local database with realistic test data (users, policies, and
+claims) for development, run the seed script from the backend directory:
+
+```bash
+cd backend
+npm run seed
+```
+
+The seed script is intended for local development only and should never be run
+against production databases. It creates sample users, policies, and claims so
+the dashboard, policy, and claim flows can be exercised without manual setup.
+
 ## API Integration Guide (Partners)
 
 This guide walks partners through integrating with the NiffyInsur REST and
