@@ -154,3 +154,6 @@ for status, owners, and acceptance criteria. **Priority: Critical — Layer: All
 
 <!-- handsoff-issue-2066 -->
 - #2066: feat: IP allowlist for admin panel access
+
+<!-- handsoff-issue-2067 -->
+- #2067: bug: incorrect sequence number error on rapid consecutive transactions
