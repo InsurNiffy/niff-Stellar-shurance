@@ -7,9 +7,13 @@
     "build": "next build",
     "start": "next start",
     "lint": "next lint",
+    "test": "vitest run",
+    "test:watch": "vitest",
     "analyze": "ANALYZE=true next build",
     "bundle:check": "node scripts/check-bundle-size.mjs",
-    "lighthouse": "lhci autorun"
+    "lighthouse": "lhci autorun",
+    "storybook": "storybook dev -p 6006",
+    "build-storybook": "storybook build"
   },
   "dependencies": {
     "next": "14.2.5",
@@ -19,11 +23,20 @@
   "devDependencies": {
     "@lhci/cli": "^0.13.0",
     "@next/bundle-analyzer": "^14.2.5",
+    "@storybook/addon-essentials": "^8.2.0",
+    "@storybook/addon-interactions": "^8.2.0",
+    "@storybook/addon-links": "^8.2.0",
+    "@storybook/blocks": "^8.2.0",
+    "@storybook/nextjs": "^8.2.0",
+    "@storybook/react": "^8.2.0",
+    "@storybook/test": "^8.2.0",
     "@types/node": "^20",
     "@types/react": "^18",
     "@types/react-dom": "^18",
     "eslint": "^8",
     "eslint-config-next": "14.2.5",
-    "typescript": "^5"
+    "storybook": "^8.2.0",
+    "typescript": "^5",
+    "vitest": "^1.6.0"
   }
 }

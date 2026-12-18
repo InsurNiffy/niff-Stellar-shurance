@@ -10,7 +10,15 @@ interface Voter {
   active: boolean;
 }
 
+interface AdminUser {
+  id: string;
+  email: string;
+  role: string;
+  active: boolean;
+}
+
 const ADDRESS_PATTERN = /^G[A-Z2-7]{55}$/;
+const ADMIN_ROLES = ['admin', 'super_admin', 'moderator'] as const;
 
 export default function VotersPage() {
   const [voters, setVoters] = useState<Voter[]>([]);
@@ -22,6 +30,15 @@ export default function VotersPage() {
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [removing, setRemoving] = useState<string | null>(null);
+
+  const [adminUsers, setAdminUsers] = useState<AdminUser[]>([]);
+  const [usersLoading, setUsersLoading] = useState(true);
+  const [usersError, setUsersError] = useState<string | null>(null);
+  const [newEmail, setNewEmail] = useState('');
+  const [newRole, setNewRole] = useState<string>('admin');
+  const [userFormError, setUserFormError] = useState<string | null>(null);
+  const [creatingUser, setCreatingUser] = useState(false);
+  const [updatingUser, setUpdatingUser] = useState<string | null>(null);
 
   const loadVoters = useCallback(async () => {
     setLoading(true);
@@ -38,9 +55,25 @@ export default function VotersPage() {
     }
   }, []);
 
+  const loadAdminUsers = useCallback(async () => {
+    setUsersLoading(true);
+    setUsersError(null);
+    try {
+      const res = await fetch('/api/admin/users', { credentials: 'include' });
+      if (!res.ok) throw new Error(`Failed to load admin users (${res.status})`);
+      const data = (await res.json()) as { users?: AdminUser[] };
+      setAdminUsers(Array.isArray(data.users) ? data.users : []);
+    } catch (err) {
+      setUsersError(err instanceof Error ? err.message : 'Failed to load admin users');
+    } finally {
+      setUsersLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
     void loadVoters();
-  }, [loadVoters]);
+    void loadAdminUsers();
+  }, [loadVoters, loadAdminUsers]);
 
   const validate = useCallback((): string | null => {
     const trimmed = address.trim().toUpperCase();
@@ -102,6 +135,64 @@ export default function VotersPage() {
         setError(err instanceof Error ? err.message : 'Failed to remove voter');
       } finally {
         setRemoving(null);
+      }
+    },
+    [],
+  );
+
+  const handleCreateUser = useCallback(
+    async (event: React.FormEvent<HTMLFormElement>) => {
+      event.preventDefault();
+      const trimmedEmail = newEmail.trim();
+      if (!trimmedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+        setUserFormError('A valid email address is required.');
+        return;
+      }
+      if (adminUsers.some((u) => u.email.toLowerCase() === trimmedEmail.toLowerCase())) {
+        setUserFormError('An admin user with this email already exists.');
+        return;
+      }
+      setUserFormError(null);
+      setCreatingUser(true);
+      try {
+        const res = await fetch('/api/admin/users', {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email: trimmedEmail, role: newRole }),
+        });
+        if (!res.ok) throw new Error(`Failed to create admin user (${res.status})`);
+        setNewEmail('');
+        setNewRole('admin');
+        await loadAdminUsers();
+      } catch (err) {
+        setUserFormError(err instanceof Error ? err.message : 'Failed to create admin user');
+      } finally {
+        setCreatingUser(false);
+      }
+    },
+    [newEmail, newRole, adminUsers, loadAdminUsers],
+  );
+
+  const handleUpdateUser = useCallback(
+    async (userId: string, patch: Partial<Pick<AdminUser, 'role' | 'active'>>) => {
+      setUpdatingUser(userId);
+      setUsersError(null);
+      try {
+        const res = await fetch(`/api/admin/users/${encodeURIComponent(userId)}`, {
+          method: 'PATCH',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(patch),
+        });
+        if (!res.ok) throw new Error(`Failed to update admin user (${res.status})`);
+        setAdminUsers((prev) =>
+          prev.map((u) => (u.id === userId ? { ...u, ...patch } : u)),
+        );
+      } catch (err) {
+        setUsersError(err instanceof Error ? err.message : 'Failed to update admin user');
+      } finally {
+        setUpdatingUser(null);
       }
     },
     [],
@@ -215,7 +306,7 @@ export default function VotersPage() {
                         <span
                           className={
                             voter.active
-                              ? 'rounded bg-green-100 px-2 py-0.5 text-xs text-green-700'
+                              ? 'rounded bg-green-100 px-2 py-0.5 text-xs text-green-800'
                               : 'rounded bg-gray-100 px-2 py-0.5 text-xs text-gray-600'
                           }
                         >
@@ -227,9 +318,145 @@ export default function VotersPage() {
                           type="button"
                           onClick={() => void handleRemove(voter.address)}
                           disabled={removing === voter.address}
-                          className="rounded border border-red-300 px-3 py-1 text-xs font-medium text-red-600 disabled:opacity-50"
+                          className="rounded border border-red-300 px-2 py-1 text-xs text-red-600 disabled:opacity-50"
                         >
                           {removing === voter.address ? 'Removing…' : 'Remove'}
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+
+        <section className="space-y-4">
+          <div className="space-y-1">
+            <h2 className="text-lg font-medium">Admin users</h2>
+            <p className="text-sm text-gray-500">
+              Create admin users, assign roles, and deactivate access.
+            </p>
+          </div>
+
+          <form
+            onSubmit={handleCreateUser}
+            className="space-y-4 rounded-lg border border-gray-200 p-4"
+            noValidate
+          >
+            <h3 className="text-base font-medium">Create admin user</h3>
+            <div className="grid gap-4 sm:grid-cols-3">
+              <label className="flex flex-col gap-1 text-sm sm:col-span-2">
+                <span className="font-medium">Email</span>
+                <input
+                  type="email"
+                  value={newEmail}
+                  onChange={(e) => setNewEmail(e.target.value)}
+                  placeholder="admin@example.com"
+                  className="rounded border border-gray-300 px-3 py-2 text-sm"
+                  aria-invalid={Boolean(userFormError)}
+                />
+              </label>
+              <label className="flex flex-col gap-1 text-sm">
+                <span className="font-medium">Role</span>
+                <select
+                  value={newRole}
+                  onChange={(e) => setNewRole(e.target.value)}
+                  className="rounded border border-gray-300 px-3 py-2 text-sm"
+                >
+                  {ADMIN_ROLES.map((role) => (
+                    <option key={role} value={role}>
+                      {role}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+            {userFormError ? (
+              <p role="alert" className="text-sm text-red-600">
+                {userFormError}
+              </p>
+            ) : null}
+            <button
+              type="submit"
+              disabled={creatingUser}
+              className="rounded bg-blue-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
+            >
+              {creatingUser ? 'Creating…' : 'Create admin user'}
+            </button>
+          </form>
+
+          {usersError ? (
+            <p role="alert" className="text-sm text-red-600">
+              {usersError}
+            </p>
+          ) : null}
+
+          {usersLoading ? (
+            <p className="text-sm text-gray-500">Loading admin users…</p>
+          ) : adminUsers.length === 0 ? (
+            <p className="text-sm text-gray-500">No admin users yet.</p>
+          ) : (
+            <div className="overflow-x-auto rounded-lg border border-gray-200">
+              <table className="min-w-full divide-y divide-gray-200 text-sm">
+                <thead className="bg-gray-50">
+                  <tr>
+                    <th className="px-4 py-2 text-left font-medium">Email</th>
+                    <th className="px-4 py-2 text-left font-medium">Role</th>
+                    <th className="px-4 py-2 text-left font-medium">Status</th>
+                    <th className="px-4 py-2 text-right font-medium">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-100">
+                  {adminUsers.map((user) => (
+                    <tr key={user.id}>
+                      <td className="px-4 py-2">{user.email}</td>
+                      <td className="px-4 py-2">
+                        <select
+                          value={user.role}
+                          onChange={(e) =>
+                            void handleUpdateUser(user.id, { role: e.target.value })
+                          }
+                          disabled={updatingUser === user.id || !user.active}
+                          className="rounded border border-gray-300 px-2 py-1 text-xs disabled:opacity-50"
+                          aria-label={`Role for ${user.email}`}
+                        >
+                          {ADMIN_ROLES.map((role) => (
+                            <option key={role} value={role}>
+                              {role}
+                            </option>
+                          ))}
+                        </select>
+                      </td>
+                      <td className="px-4 py-2">
+                        <span
+                          className={
+                            user.active
+                              ? 'rounded bg-green-100 px-2 py-0.5 text-xs text-green-800'
+                              : 'rounded bg-gray-100 px-2 py-0.5 text-xs text-gray-600'
+                          }
+                        >
+                          {user.active ? 'Active' : 'Deactivated'}
+                        </span>
+                      </td>
+                      <td className="px-4 py-2 text-right">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void handleUpdateUser(user.id, { active: !user.active })
+                          }
+                          disabled={updatingUser === user.id}
+                          className={
+                            user.active
+                              ? 'rounded border border-red-300 px-2 py-1 text-xs text-red-600 disabled:opacity-50'
+                              : 'rounded border border-green-300 px-2 py-1 text-xs text-green-700 disabled:opacity-50'
+                          }
+                        >
+                          {updatingUser === user.id
+                            ? 'Updating…'
+                            : user.active
+                              ? 'Deactivate'
+                              : 'Reactivate'}
                         </button>
                       </td>
                     </tr>
