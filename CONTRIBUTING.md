@@ -383,6 +383,10 @@ This runbook covers the top 10 most likely production incidents. For each incide
 
 ---
 
+After any incident, write a short post-incident review covering impact, root cause, timeline, and follow-up actions, and link it from the incident channel.
+
+---
+
 ## 9. Partner API integration guide
 
 This section walks partners through integrating with the NiffyInsure REST and GraphQL APIs.

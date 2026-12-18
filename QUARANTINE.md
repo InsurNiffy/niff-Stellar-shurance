@@ -2,123 +2,128 @@
 
 Step-by-step response procedures for the top 10 most likely production incidents.
 
-## General Response Flow
+## General Response Principles
 
-1. **Acknowledge** the alert and declare an incident in the incident channel.
-2. **Assess impact** — which users, services, and data are affected?
+1. **Acknowledge** the alert and declare an incident in the incident channel; assign an incident commander.
+2. **Assess** impact and severity (SEV1–SEV4) — which users, services, and data are affected?
 3. **Mitigate first, diagnose second** — restore service before root-causing.
-4. **Communicate** status updates every 15 minutes until resolved.
-5. **Post-incident** — write a blameless postmortem within 48 hours.
+4. **Communicate** status updates to stakeholders every 15 minutes until resolved.
+5. **Post-incident** — document the timeline and write a blameless postmortem within 48 hours.
 
 ---
 
-## 1. Application Down / 5xx Spike
+## 1. API Outage / Elevated 5xx Errors
 
-**Symptoms:** Health checks failing, error rate > 5%, users cannot load the app.
+**Symptoms:** Health checks failing, error rate spike, users unable to reach the API.
 
-1. Check the status page and confirm the outage scope.
-2. Inspect recent deployments — if a deploy preceded the spike, roll back immediately.
-3. Check upstream dependencies (database, cache, third-party APIs) for outages.
-4. Review application logs for the dominant error signature.
-5. If rollback does not help, scale horizontally or fail over to the standby region.
-6. Post a status update and open an incident channel.
+1. Confirm the outage via monitoring dashboards, health endpoints, and the status page.
+2. Check recent deployments; if correlated, roll back to the last known good release immediately.
+3. Inspect application logs and error tracking for the dominant error signature.
+4. Verify upstream dependencies (database, cache, third-party APIs) are reachable.
+5. If infrastructure-related, check provider status pages and scale, restart, or fail over to the standby region.
+6. Post a status update and monitor recovery until error rates return to baseline.
 
-## 2. Database Unavailable / Connection Pool Exhausted
+## 2. Database Unavailable / Connection Pool Exhaustion
 
-**Symptoms:** Connection timeouts, `too many connections`, slow queries.
+**Symptoms:** Connection timeouts, `too many connections`, queries failing.
 
-1. Verify database host reachability and disk space.
-2. Check active connections and identify long-running or idle-in-transaction queries.
-3. Kill runaway queries and restart the connection pooler if needed.
+1. Check database health, host reachability, disk space, and current connection count.
+2. Identify and terminate long-running or idle-in-transaction sessions.
+3. Verify connection pool settings and restart leaking application instances or the connection pooler if needed.
 4. If disk is full, purge logs/temp files and expand storage.
-5. Fail over to the read replica if the primary is unrecoverable.
-6. Confirm recovery by monitoring connection count and query latency.
+5. Fail over to a replica if the primary is unhealthy or unrecoverable.
+6. Confirm recovery by running a lightweight read/write probe and monitoring connection count and query latency.
 
-## 3. Elevated Latency / Slow Responses
+## 3. High Latency / Slow Responses
 
-**Symptoms:** p95/p99 latency above SLO, timeouts on API endpoints.
+**Symptoms:** P95/P99 latency above SLO, timeouts on downstream calls.
 
-1. Identify the slowest endpoints via APM/tracing.
-2. Check for recent deploys, config changes, or traffic spikes.
-3. Inspect database slow-query logs and cache hit rates.
-4. Scale out the affected service or enable rate limiting to protect capacity.
+1. Identify the slowest endpoints via tracing and APM.
+2. Check for recent deploys, config changes, traffic spikes, or resource saturation (CPU, memory, disk I/O, network).
+3. Inspect database slow-query logs and cache hit rates; apply hotfixes for slow queries or missing indexes if safe.
+4. Scale horizontally if load-driven; shed non-critical traffic or enable rate limiting if necessary.
 5. Roll back the most recent change if latency correlates with it.
+6. Monitor latency until it returns within SLO.
 
-## 4. Authentication / Login Failures
+## 4. Deployment Failure / Bad Release
 
-**Symptoms:** Users unable to sign in, token validation errors, SSO failures.
+**Symptoms:** Failed rollout, crash loops, post-deploy error spike.
 
-1. Verify the identity provider (IdP) status and certificate validity.
-2. Check auth service logs for signature or clock-skew errors.
-3. Confirm secrets/keys have not expired or rotated unexpectedly.
-4. If the IdP is down, communicate the outage and monitor for recovery.
-5. Rotate or restore keys only after confirming the root cause.
+1. Halt the rollout immediately.
+2. Roll back to the previous stable version.
+3. Verify health checks and key user flows after rollback.
+4. Capture logs and artifacts from the failed release for analysis.
+5. Fix forward in a new branch and re-deploy through the normal pipeline.
 
-## 5. Payment / Billing Processing Failures
+## 5. Authentication / Authorization Failures
 
-**Symptoms:** Failed charges, webhook errors, mismatched invoices.
+**Symptoms:** Users unable to log in, widespread 401/403 errors, token validation or SSO failures.
 
-1. Check the payment provider status page and webhook delivery logs.
-2. Verify API keys and webhook signing secrets are valid.
-3. Replay failed webhooks from the provider dashboard once resolved.
-4. Reconcile affected transactions and flag discrepancies for finance.
-5. Notify affected customers if charges were delayed or duplicated.
+1. Verify identity provider availability, status, and configuration/certificate validity.
+2. Check token signing keys, secrets, and clock skew.
+3. Confirm session store and cache are healthy.
+4. Rotate or restore credentials/keys only after confirming the root cause.
+5. If the IdP is down, communicate the outage and monitor for recovery.
+6. Validate login flows end-to-end before closing the incident.
 
-## 6. Data Corruption / Bad Migration
+## 6. Data Corruption / Accidental Deletion
 
-**Symptoms:** Missing or malformed records, failed integrity checks.
+**Symptoms:** Missing or altered records reported by users or detected by checks.
 
-1. **Stop writes** to the affected table or service immediately.
-2. Identify the last known good backup or snapshot.
-3. Assess the blast radius — which records and time window are affected.
-4. Restore to a staging environment first and validate the fix.
-5. Apply the restore or corrective migration in production with approval.
-6. Verify data integrity and re-enable writes.
+1. Stop writes to the affected data path to prevent further damage.
+2. Identify the scope and time window of the corruption.
+3. Restore from the most recent verified backup or point-in-time snapshot, validating in staging first where possible.
+4. Reconcile restored data with downstream systems.
+5. Add safeguards (constraints, backups, audit logging) to prevent recurrence.
 
-## 7. Security Incident / Suspected Breach
+## 7. Third-Party Dependency Outage
 
-**Symptoms:** Unauthorized access alerts, anomalous API usage, leaked credentials.
+**Symptoms:** Errors or timeouts from external APIs, payment, CDN, DNS, or email providers.
+
+1. Confirm the outage via the provider's status page.
+2. Enable circuit breakers or fallbacks where available.
+3. Queue or defer non-critical operations for retry; disable non-critical features that depend on the provider.
+4. Communicate degraded functionality to affected users.
+5. Monitor provider recovery, drain queued work, and verify integration health afterward.
+
+## 8. Security Incident / Suspected Breach
+
+**Symptoms:** Unauthorized access alerts, anomalous traffic, leaked credentials.
 
 1. Follow the security incident escalation policy and page the on-call security lead.
-2. Contain: revoke compromised credentials/tokens and block suspicious IPs.
-3. Preserve logs and evidence before any remediation.
-4. Rotate all potentially exposed secrets.
-5. Assess data exposure and follow legal/notification requirements.
-6. Document timeline for the postmortem and compliance review.
+2. Contain the incident: revoke compromised credentials and block malicious traffic.
+3. Preserve logs and evidence before remediation.
+4. Assess the scope of exposed data and systems; follow legal/notification requirements.
+5. Rotate all potentially affected secrets and patch the vulnerability.
+6. Document the timeline for the postmortem and compliance review.
 
-## 8. Queue Backlog / Background Job Failure
+## 9. Disk Full / Storage Exhaustion
 
-**Symptoms:** Growing queue depth, delayed emails/notifications, stuck jobs.
+**Symptoms:** Write failures, service crashes, alerts on disk usage.
 
-1. Check worker health, restarts, and error logs.
-2. Identify poison messages and move them to a dead-letter queue.
-3. Scale up workers if the backlog is due to volume.
-4. Restart stalled workers and confirm queue depth is decreasing.
-5. Replay dead-lettered jobs after the fix is deployed.
-
-## 9. Storage / Disk Space Exhaustion
-
-**Symptoms:** Disk usage alerts, write failures, log rotation errors.
-
-1. Identify the largest consumers (`du` on log and temp directories).
-2. Purge or archive old logs and temporary files.
-3. Expand the volume if usage is legitimately growing.
+1. Identify the volume and the largest consumers of space (`du` on log and temp directories).
+2. Clear or rotate logs, temporary files, and old artifacts safely.
+3. Expand the volume or migrate data if growth is legitimate.
 4. Check for runaway log output from a misbehaving service and fix the source.
-5. Confirm disk usage is below the alert threshold.
+5. Verify services can write again and alerts clear.
+6. Add retention policies and disk-usage alerts to prevent recurrence.
 
-## 10. Third-Party Dependency Outage
+## 10. Queue Backlog / Worker Failure
 
-**Symptoms:** Errors from external APIs, CDN, DNS, or email providers.
+**Symptoms:** Growing queue depth, delayed jobs, failed worker health checks.
 
-1. Confirm the outage on the provider's status page.
-2. Enable fallback/circuit-breaker behavior if available.
-3. Disable non-critical features that depend on the provider.
-4. Communicate degraded functionality to users.
-5. Monitor the provider for recovery and verify integration health afterward.
+1. Check worker health, restarts, and error logs; restart failed workers.
+2. Inspect the queue for poison messages and move them to a dead-letter queue.
+3. Scale worker capacity to drain the backlog.
+4. Verify downstream consumers are healthy and processing normally.
+5. Replay dead-lettered jobs after the fix is deployed.
+6. Monitor queue depth until it returns to normal levels.
 
 ---
 
-## Escalation Contacts
+## Escalation
+
+If an incident is not resolved within the agreed response window, escalate to the on-call lead and engineering management. Always open a postmortem for SEV1 and SEV2 incidents.
 
 - **On-call engineer:** page via the incident tooling
 - **Engineering lead:** escalate for Sev-1 incidents

@@ -226,3 +226,128 @@ Status legend: `TODO` · `In progress` · `Blocked` · `Done`
 | Cargo audit exceptions reviewed | TODO | @ops-owner | Every `cargo audit` exception is reviewed, justified, and has an expiry date. |
 | DR drill completed and documented | TODO | @ops-owner | DR drill executed per `docs/ops/disaster-recovery-runbook.md`; results documented with RTO/RPO measured. |
 | Contract upgrade rollback procedure documented | TODO | @ops-owner | Rollback procedure documented and reviewed; steps verified in a dry run. |
+
+## Production Incident Response Runbook
+
+Step-by-step response procedures for the top 10 most likely production
+incidents. Each procedure follows the same structure: **Detect**, **Contain**,
+**Recover**, **Verify**, and **Post-incident**. During any incident, declare an
+incident commander, open an incident channel, and record a timeline.
+
+### 1. Contract re-initialization / replay attempt
+
+- **Detect:** Alerts on `InitError::AlreadyInitialized` reverts or unexpected
+  `initialize` invocations in contract logs.
+- **Contain:** Confirm the deployed contract already has `DataKey::Admin` set;
+  the replay guard should have reverted the call. Freeze any pending deploys.
+- **Recover:** No state change is expected; if a revert did not occur, pause
+  dependent services and escalate to `@contract-owner` immediately.
+- **Verify:** Inspect instance storage for `DataKey::Admin` and `DataKey::Token`;
+  confirm they match the intended deployment configuration.
+- **Post-incident:** Review deploy pipeline access and rotate any keys that
+  could have submitted the call.
+
+### 2. Unauthorized admin rotation attempt
+
+- **Detect:** Alerts on `AdminError::InvalidCoSigner` reverts or unexpected
+  `accept_admin` calls.
+- **Contain:** Confirm the co-signer requirement rejected the attempt; suspend
+  pending rotation proposals.
+- **Recover:** Re-issue the rotation with a verified, distinct co-signer if a
+  legitimate rotation was in progress.
+- **Verify:** Confirm current admin and pending admin addresses match the
+  approved change record.
+- **Post-incident:** Review key custody for the admin and co-signer roles.
+
+### 3. Backend service outage / elevated 5xx rate
+
+- **Detect:** Error-rate and latency alerts on the API; health checks failing.
+- **Contain:** Roll back the most recent deployment if correlated with the
+  spike; scale or restart unhealthy instances.
+- **Recover:** Restore from the last known-good release; confirm database
+  connectivity and migrations are consistent.
+- **Verify:** Error rate and latency return to baseline; smoke tests pass.
+- **Post-incident:** Capture logs and metrics; file a follow-up for root cause.
+
+### 4. Database connectivity or migration failure
+
+- **Detect:** Connection pool exhaustion alerts, failed migration jobs, or
+  Prisma errors in logs.
+- **Contain:** Stop rolling deploys; prevent further migrations from running.
+- **Recover:** Restore from the latest verified backup if data is corrupted;
+  otherwise fix forward with a reviewed migration.
+- **Verify:** Application reads/writes succeed; row counts and integrity checks
+  match expectations.
+- **Post-incident:** Document the migration that failed and add a pre-deploy
+  check to prevent recurrence.
+
+### 5. Stellar network / RPC degradation
+
+- **Detect:** Chain module errors, RPC timeouts, or `STELLAR_NETWORK`
+  passphrase mismatch failures at startup.
+- **Contain:** Confirm the configured network passphrase matches the target
+  network; fail fast rather than retrying against the wrong network.
+- **Recover:** Switch to a healthy RPC endpoint from the allowlist; retry
+  queued operations once connectivity is restored.
+- **Verify:** Chain module health checks pass; recent transactions confirm on
+  the expected network.
+- **Post-incident:** Review RPC failover configuration and alert thresholds.
+
+### 6. Suspected secret leak (JWT, API keys, credentials)
+
+- **Detect:** gitleaks alerts, unexpected auth failures, or reports of exposed
+  credentials.
+- **Contain:** Rotate the affected secret immediately using the documented
+  rotation schedule with an overlapping validity window; revoke old values.
+- **Recover:** Invalidate active sessions/tokens issued under the old secret;
+  confirm services pick up the new secret.
+- **Verify:** Old credentials are rejected; legitimate traffic authenticates
+  successfully.
+- **Post-incident:** Audit access logs for misuse and confirm gitleaks
+  pre-commit hooks are installed.
+
+### 7. Webhook SSRF or disallowed outbound target
+
+- **Detect:** Alerts on webhook delivery failures or SSRF allowlist
+  rejections.
+- **Contain:** Disable the offending webhook target; confirm it is not on the
+  SSRF allowlist.
+- **Recover:** Re-validate webhook URLs against the allowlist and re-enable
+  only verified targets.
+- **Verify:** Outbound requests only reach allowlisted destinations; logs show
+  rejections for disallowed targets.
+- **Post-incident:** Review the periodic re-validation schedule and allowlist
+  changes.
+
+### 8. Rate-limit or abuse spike on claim filing
+
+- **Detect:** Alerts on per-wallet rate-limit rejections or abnormal claim
+  filing volume.
+- **Contain:** Confirm per-wallet limits are enforced; block abusive wallets
+  if needed.
+- **Recover:** Allow limits to reset; adjust thresholds only with review.
+- **Verify:** Legitimate claim filing succeeds; abusive traffic is throttled.
+- **Post-incident:** Review limit configuration and abuse patterns.
+
+### 9. Frontend CSP or analytics/consent regression
+
+- **Detect:** CSP violation reports, analytics loading pre-consent, or
+  accessibility regressions in the claim filing flow.
+- **Contain:** Roll back the frontend release if violations are widespread;
+  disable non-essential analytics.
+- **Recover:** Restore the last known-good CSP allowlist and consent gate.
+- **Verify:** No tracking cookies are set pre-consent; CSP violations return
+  to zero; claim filing passes accessibility checks.
+- **Post-incident:** Review CSP allowlist and consent gate changes.
+
+### 10. Data erasure (GDPR) request failure
+
+- **Detect:** Failed or incomplete right-to-erasure jobs; audit alerts.
+- **Contain:** Halt further automated erasure runs until the failure is
+  understood.
+- **Recover:** Re-run erasure for affected subjects, ensuring personal data is
+  removed or anonymized across all stores while retaining the audit trail.
+- **Verify:** Confirm no personal data remains for the subject; audit trail is
+  intact.
+- **Post-incident:** Document the failure and add coverage for the erasure
+  path.
