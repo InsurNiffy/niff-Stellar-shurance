@@ -53,6 +53,51 @@ Copy `frontend/.env.example` → `frontend/.env.local`.
 - All other variables are **server-only** — never import them in Client Components.
   Use `import '@/lib/server-guard'` at the top of server-only modules to enforce this at build time.
 
+## Database Connection Pooling (Production)
+
+Production deployments should front PostgreSQL with **PgBouncer** in transaction
+pooling mode to keep connection counts bounded across app instances.
+
+### PgBouncer settings
+
+```ini
+[databases]
+niffy = host=postgres port=5432 dbname=niffy
+
+[pgbouncer]
+pool_mode = transaction
+max_client_conn = 1000
+default_pool_size = 25
+min_pool_size = 5
+reserve_pool_size = 5
+reserve_pool_timeout = 3
+server_idle_timeout = 600
+server_lifetime = 3600
+query_wait_timeout = 30
+```
+
+Notes:
+
+- Use `pool_mode = transaction` (not `session`) so connections are returned
+  after each transaction; avoid session-level features (advisory locks,
+  `SET` outside transactions) unless scoped to a transaction.
+- Point the app at PgBouncer (`DATABASE_URL` host/port) rather than PostgreSQL
+  directly, and keep `statement_cache_size=0` on the client when using
+  transaction pooling with prepared statements.
+- Size `max_client_conn` above the total of all app instances' pool sizes.
+
+### Optimal pool sizes
+
+| Deployment            | App instances | Pool per instance | PgBouncer `default_pool_size` |
+|-----------------------|---------------|-------------------|-------------------------------|
+| Small (staging)       | 1–2           | 10                | 10                            |
+| Medium (production)   | 3–5           | 20                | 25                            |
+| Large (production)    | 6–10          | 20                | 40                            |
+
+Rule of thumb: keep total PostgreSQL server connections at or below
+`2 × vCPU` of the database host, and set each app instance's pool to
+`default_pool_size / app_instances` (minimum 5).
+
 ## Mainnet Launch Readiness
 
 Tracking checklist for all items that must be resolved before deploying with
