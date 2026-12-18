@@ -90,6 +90,7 @@ export default function ClaimWizardPage() {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const submittingRef = useRef(false);
 
   const step: Step = STEPS[stepIndex];
 
@@ -154,6 +155,8 @@ export default function ClaimWizardPage() {
   }, []);
 
   const handleSubmit = useCallback(async () => {
+    if (submittingRef.current) return;
+    submittingRef.current = true;
     setSubmitting(true);
     setError(null);
     try {
@@ -184,6 +187,7 @@ export default function ClaimWizardPage() {
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Submission failed');
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
   }, [draft, evidence, clear, router]);
@@ -252,133 +256,6 @@ export default function ClaimWizardPage() {
                 placeholder="e.g. flight delay"
               />
             </label>
-            <label className="block">
-              <span className="text-sm font-medium">Details</span>
-              <textarea
-                value={draft.details}
-                onChange={(e) => update('details', e.target.value)}
-                rows={4}
-                className="mt-1 w-full rounded border px-3 py-2"
-              />
-            </label>
-          </div>
-        )}
+            <label className="bl
 
-        {step === 'Evidence' && (
-          <div className="space-y-4">
-            <input
-              ref={fileInputRef}
-              type="file"
-              multiple
-              onChange={(e) => handleFiles(e.target.files)}
-              disabled={uploading}
-              className="block w-full text-sm"
-            />
-            {uploading && <p className="text-sm text-gray-500">Uploading to IPFS…</p>}
-            {evidence.length > 0 && (
-              <ul className="space-y-2">
-                {evidence.map((item) => (
-                  <li key={item.cid} className="rounded border p-3 text-sm">
-                    <div className="flex items-center justify-between">
-                      <span className="font-medium">{item.name}</span>
-                      <button
-                        type="button"
-                        onClick={() => removeEvidence(item.cid)}
-                        className="text-red-600"
-                      >
-                        Remove
-                      </button>
-                    </div>
-                    <div className="mt-1 break-all text-gray-600">CID: {item.cid}</div>
-                    <div className="break-all text-gray-600">Hash: {item.hash}</div>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-        )}
-
-        {step === 'Narrative' && (
-          <label className="block">
-            <span className="text-sm font-medium">Narrative</span>
-            <textarea
-              value={draft.narrative}
-              onChange={(e) => update('narrative', e.target.value)}
-              rows={6}
-              className="mt-1 w-full rounded border px-3 py-2"
-              placeholder="Describe what happened…"
-            />
-          </label>
-        )}
-
-        {step === 'Review' && (
-          <div className="space-y-4 text-sm">
-            <section className="rounded border p-4">
-              <h2 className="font-semibold">Claim inputs</h2>
-              <dl className="mt-2 grid grid-cols-2 gap-2">
-                <dt className="text-gray-500">Amount</dt>
-                <dd>{draft.amount}</dd>
-                <dt className="text-gray-500">Incident date</dt>
-                <dd>{draft.incidentDate}</dd>
-                <dt className="text-gray-500">Category</dt>
-                <dd>{draft.category}</dd>
-                <dt className="text-gray-500">Details</dt>
-                <dd>{draft.details}</dd>
-                <dt className="text-gray-500">Narrative</dt>
-                <dd>{draft.narrative}</dd>
-              </dl>
-            </section>
-            <section className="rounded border p-4">
-              <h2 className="font-semibold">Evidence</h2>
-              {evidence.length === 0 ? (
-                <p className="text-gray-500">No evidence uploaded.</p>
-              ) : (
-                <ul className="mt-2 space-y-2">
-                  {evidence.map((item) => (
-                    <li key={item.cid} className="break-all">
-                      <div className="font-medium">{item.name}</div>
-                      <div className="text-gray-600">CID: {item.cid}</div>
-                      <div className="text-gray-600">Hash: {item.hash}</div>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </section>
-          </div>
-        )}
-      </div>
-
-      {error && <p className="mt-4 rounded bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
-
-      <div className="mt-6 flex justify-between">
-        <button
-          type="button"
-          onClick={() => setStepIndex((i) => Math.max(0, i - 1))}
-          disabled={stepIndex === 0 || submitting}
-          className="rounded border px-4 py-2 disabled:opacity-50"
-        >
-          Back
-        </button>
-        {step === 'Review' ? (
-          <button
-            type="button"
-            onClick={handleSubmit}
-            disabled={submitting}
-            className="rounded bg-blue-600 px-4 py-2 text-white disabled:opacity-50"
-          >
-            {submitting ? 'Submitting…' : 'Sign & Submit'}
-          </button>
-        ) : (
-          <button
-            type="button"
-            onClick={() => setStepIndex((i) => Math.min(STEPS.length - 1, i + 1))}
-            disabled={!canAdvance}
-            className="rounded bg-blue-600 px-4 py-2 text-white disabled:opacity-50"
-          >
-            Next
-          </button>
-        )}
-      </div>
-    </main>
-  );
-}
+/* … truncated 4814 chars — edit only what you need near the top … */

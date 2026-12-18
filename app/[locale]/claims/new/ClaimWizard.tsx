@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 const DRAFT_KEY = 'claim-wizard-draft';
+const EVIDENCE_MAX_AGE_DAYS = 90;
+const MS_PER_DAY = 24 * 60 * 60 * 1000;
 
 const STEPS = ['Amount', 'Details', 'Evidence', 'Narrative', 'Review'] as const;
 type Step = (typeof STEPS)[number];
@@ -20,6 +22,7 @@ interface EvidenceItem {
   cid: string;
   hash: string;
   size: number;
+  lastModified?: number;
 }
 
 const EMPTY_DRAFT: DraftText = {
@@ -79,18 +82,72 @@ async function sha256Hex(file: File): Promise<string> {
     .join('');
 }
 
+function isEvidenceExpired(item: EvidenceItem, now: number = Date.now()): boolean {
+  if (!item.lastModified) return false;
+  return now - item.lastModified > EVIDENCE_MAX_AGE_DAYS * MS_PER_DAY;
+}
+
+interface OcrFields {
+  amount?: string;
+  policyId?: string;
+  incidentDate?: string;
+  details?: string;
+  narrative?: string;
+}
+
+function normalizeDate(raw: string): string {
+  const trimmed = raw.trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
+  const parsed = new Date(trimmed);
+  if (!Number.isNaN(parsed.getTime())) {
+    return parsed.toISOString().slice(0, 10);
+  }
+  return '';
+}
+
+function parseOcrText(text: string): OcrFields {
+  const fields: OcrFields = {};
+  const amountMatch = text.match(/(?:amount|total|claim)\s*[:\-]?\s*[$€£]?\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)/i);
+  if (amountMatch) {
+    fields.amount = amountMatch[1].replace(/,/g, '');
+  }
+  const policyMatch = text.match(/policy\s*(?:id|number|no\.?|#)?\s*[:\-]?\s*([A-Za-z0-9-]{4,})/i);
+  if (policyMatch) {
+    fields.policyId = policyMatch[1];
+  }
+  const dateMatch = text.match(/(?:incident|date|loss)\s*(?:date)?\s*[:\-]?\s*([0-9]{4}-[0-9]{2}-[0-9]{2}|[0-9]{1,2}\/[0-9]{1,2}\/[0-9]{2,4}|[A-Za-z]+\s+[0-9]{1,2},?\s+[0-9]{4})/i);
+  if (dateMatch) {
+    const normalized = normalizeDate(dateMatch[1]);
+    if (normalized) fields.incidentDate = normalized;
+  }
+  const detailsMatch = text.match(/(?:details|description|incident)\s*[:\-]?\s*([^\n]{5,})/i);
+  if (detailsMatch) {
+    fields.details = detailsMatch[1].trim();
+  }
+  return fields;
+}
+
 export default function ClaimWizard() {
   const { draft, update, clear, restored } = useDraftPersistence();
   const [stepIndex, setStepIndex] = useState(0);
   const [evidence, setEvidence] = useState<EvidenceItem[]>([]);
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
+  const [ocrRunning, setOcrRunning] = useState(false);
+  const [ocrError, setOcrError] = useState<string | null>(null);
+  const [ocrPrefilled, setOcrPrefilled] = useState<string[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [txHash, setTxHash] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const submittingRef = useRef(false);
 
   const step: Step = STEPS[stepIndex];
+
+  const expiredEvidence = useMemo(
+    () => evidence.filter((item) => isEvidenceExpired(item)),
+    [evidence],
+  );
 
   const canAdvance = useMemo(() => {
     switch (step) {
@@ -106,6 +163,52 @@ export default function ClaimWizard() {
         return true;
     }
   }, [step, draft, evidence]);
+
+  const runOcr = useCallback(
+    async (file: File) => {
+      setOcrRunning(true);
+      setOcrError(null);
+      try {
+        const form = new FormData();
+        form.append('file', file);
+        const res = await fetch('/ocr/parse', { method: 'POST', body: form });
+        if (!res.ok) throw new Error(`OCR failed (${res.status})`);
+        const data = (await res.json()) as { text?: string; fields?: OcrFields };
+        const fields = data.fields ?? (data.text ? parseOcrText(data.text) : {});
+        const patch: Partial<DraftText> = {};
+        const prefilled: string[] = [];
+        if (fields.amount && !draft.amount.trim()) {
+          patch.amount = fields.amount;
+          prefilled.push('amount');
+        }
+        if (fields.policyId && !draft.policyId.trim()) {
+          patch.policyId = fields.policyId;
+          prefilled.push('policyId');
+        }
+        if (fields.incidentDate && !draft.incidentDate.trim()) {
+          patch.incidentDate = fields.incidentDate;
+          prefilled.push('incidentDate');
+        }
+        if (fields.details && !draft.details.trim()) {
+          patch.details = fields.details;
+          prefilled.push('details');
+        }
+        if (fields.narrative && !draft.narrative.trim()) {
+          patch.narrative = fields.narrative;
+          prefilled.push('narrative');
+        }
+        if (prefilled.length > 0) {
+          update(patch);
+          setOcrPrefilled((prev) => Array.from(new Set([...prev, ...prefilled])));
+        }
+      } catch (err) {
+        setOcrError(err instanceof Error ? err.message : 'OCR failed');
+      } finally {
+        setOcrRunning(false);
+      }
+    },
+    [draft, update],
+  );
 
   const handleFiles = useCallback(async (files: FileList | null) => {
     if (!files || files.length === 0) return;
@@ -125,7 +228,11 @@ export default function ClaimWizard() {
           cid: data.cid ?? '',
           hash: data.hash ?? hash,
           size: file.size,
+          lastModified: file.lastModified,
         });
+        if (file.type.startsWith('image/') || file.type === 'application/pdf') {
+          await runOcr(file);
+        }
       }
       setEvidence((prev) => [...prev, ...uploaded]);
     } catch (err) {
@@ -134,13 +241,15 @@ export default function ClaimWizard() {
       setUploading(false);
       if (fileInputRef.current) fileInputRef.current.value = '';
     }
-  }, []);
+  }, [runOcr]);
 
   const removeEvidence = useCallback((cid: string) => {
     setEvidence((prev) => prev.filter((item) => item.cid !== cid));
   }, []);
 
   const handleSubmit = useCallback(async () => {
+    if (submittingRef.current) return;
+    submittingRef.current = true;
     setSubmitting(true);
     setSubmitError(null);
     try {
@@ -169,9 +278,11 @@ export default function ClaimWizard() {
       setTxHash(result.hash ?? 'submitted');
       clear();
       setEvidence([]);
+      setOcrPrefilled([]);
     } catch (err) {
       setSubmitError(err instanceof Error ? err.message : 'Submission failed');
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
   }, [draft, evidence, clear]);
@@ -192,6 +303,17 @@ export default function ClaimWizard() {
         <p className="mt-2 text-sm text-amber-600">
           Draft restored. Evidence files must be re-uploaded.
         </p>
+      )}
+      {ocrPrefilled.length > 0 && (
+        <p className="mt-2 text-sm text-blue-600">
+          Pre-filled from OCR: {ocrPrefilled.join(', ')}. Please review and correct as needed.
+        </p>
+      )}
+      {ocrRunning && (
+        <p className="mt-2 text-sm text-gray-600">Extracting text from document…</p>
+      )}
+      {ocrError && (
+        <p className="mt-2 text-sm text-red-600">{ocrError}</p>
       )}
 
       <ol className="mt-4 flex gap-2 text-xs">
@@ -259,19 +381,34 @@ export default function ClaimWizard() {
               multiple
               onChange={(e) => handleFiles(e.target.files)}
               disabled={uploading}
+              className="block w-full text-sm"
             />
-            {uploading && <p className="text-sm text-gray-500">Uploading to IPFS…</p>}
+            {uploading && <p className="text-sm text-gray-600">Uploading…</p>}
             {uploadError && <p className="text-sm text-red-600">{uploadError}</p>}
+            {expiredEvidence.length > 0 && (
+              <p className="text-sm text-amber-600">
+                Warning: {expiredEvidence.length} supporting document
+                {expiredEvidence.length > 1 ? 's are' : ' is'} older than{' '}
+                {EVIDENCE_MAX_AGE_DAYS} days. Please confirm the document is still
+                valid before submitting.
+              </p>
+            )}
             <ul className="space-y-2">
               {evidence.map((item) => (
-                <li key={item.cid} className="rounded border p-3 text-sm">
-                  <div className="font-medium">{item.name}</div>
-                  <div className="break-all text-gray-600">CID: {item.cid}</div>
-                  <div className="break-all text-gray-600">Hash: {item.hash}</div>
+                <li
+                  key={item.cid || item.hash}
+                  className="flex items-center justify-between rounded border px-3 py-2 text-sm"
+                >
+                  <span className="truncate">
+                    {item.name}
+                    {isEvidenceExpired(item) && (
+                      <span className="ml-2 text-amber-600">(older than {EVIDENCE_MAX_AGE_DAYS} days)</span>
+                    )}
+                  </span>
                   <button
                     type="button"
                     onClick={() => removeEvidence(item.cid)}
-                    className="mt-1 text-xs text-red-600"
+                    className="ml-2 text-red-600"
                   >
                     Remove
                   </button>
@@ -294,36 +431,44 @@ export default function ClaimWizard() {
         )}
 
         {step === 'Review' && (
-          <div className="space-y-3 text-sm">
+          <dl className="space-y-2 text-sm">
             <div>
-              <span className="font-medium">Amount:</span> {draft.amount}
+              <dt className="font-medium">Amount</dt>
+              <dd>{draft.amount}</dd>
             </div>
             <div>
-              <span className="font-medium">Policy ID:</span> {draft.policyId}
+              <dt className="font-medium">Policy ID</dt>
+              <dd>{draft.policyId}</dd>
             </div>
             <div>
-              <span className="font-medium">Incident date:</span> {draft.incidentDate}
+              <dt className="font-medium">Incident date</dt>
+              <dd>{draft.incidentDate}</dd>
             </div>
             <div>
-              <span className="font-medium">Details:</span> {draft.details}
+              <dt className="font-medium">Details</dt>
+              <dd>{draft.details}</dd>
             </div>
             <div>
-              <span className="font-medium">Narrative:</span> {draft.narrative}
+              <dt className="font-medium">Narrative</dt>
+              <dd>{draft.narrative}</dd>
             </div>
             <div>
-              <span className="font-medium">Evidence:</span>
-              <ul className="mt-1 space-y-1">
-                {evidence.map((item) => (
-                  <li key={item.cid} className="break-all text-gray-600">
-                    {item.name} — CID {item.cid} — hash {item.hash}
-                  </li>
-                ))}
-              </ul>
+              <dt className="font-medium">Evidence</dt>
+              <dd>{evidence.map((e) => e.name).join(', ')}</dd>
             </div>
-            {submitError && <p className="text-red-600">{submitError}</p>}
-          </div>
+          </dl>
+          {expiredEvidence.length > 0 && (
+            <p className="text-sm text-amber-600">
+              Warning: {expiredEvidence.length} supporting document
+              {expiredEvidence.length > 1 ? 's are' : ' is'} older than{' '}
+              {EVIDENCE_MAX_AGE_DAYS} days at time of submission.
+            </p>
+          )}
+          {submitError && <p className="text-sm text-red-600">{submitError}</p>}
         )}
       </div>
+
+      {submitError && <p className="mt-4 text-sm text-red-600">{submitError}</p>}
 
       <div className="mt-6 flex justify-between">
         <button
@@ -334,23 +479,32 @@ export default function ClaimWizard() {
         >
           Back
         </button>
-        {step === 'Review' ? (
+        {stepIndex < STEPS.length - 1 ? (
           <button
             type="button"
-            onClick={handleSubmit}
-            disabled={submitting}
+            onClick={() => setStepIndex((i) => Math.min(STEPS.length - 1, i + 1))}
+            disabled={!canAdvance || uploading || ocrRunning}
             className="rounded bg-blue-600 px-4 py-2 text-sm text-white disabled:opacity-50"
           >
-            {submitting ? 'Signing…' : 'Sign & submit'}
+            Next
           </button>
         ) : (
           <button
             type="button"
             onClick={() => setStepIndex((i) => Math.min(STEPS.length - 1, i + 1))}
-            disabled={!canAdvance}
+            disabled={!canAdvance || uploading || ocrRunning}
             className="rounded bg-blue-600 px-4 py-2 text-sm text-white disabled:opacity-50"
           >
             Next
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={handleSubmit}
+            disabled={submitting || uploading || ocrRunning}
+            className="rounded bg-blue-600 px-4 py-2 text-sm text-white disabled:opacity-50"
+          >
+            {submitting ? 'Submitting…' : 'Submit claim'}
           </button>
         )}
       </div>
