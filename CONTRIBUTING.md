@@ -242,6 +242,40 @@ The `Backend CI` workflow regenerates the spec on every PR and fails if it diffe
 | Pending migrations detected | Run `npx prisma migrate dev` locally, commit the new migration file |
 | Migration lock file invalid | Do not edit `migration_lock.toml` manually — it is managed by Prisma |
 
+### Database connection pooling (production)
+
+In production, route the backend's PostgreSQL connections through **PgBouncer** in transaction pooling mode so many API instances can share a bounded set of database connections.
+
+Recommended PgBouncer settings (`pgbouncer.ini`):
+
+```ini
+[databases]
+niffyinsure = host=postgres port=5432 dbname=niffyinsure
+
+[pgbouncer]
+pool_mode = transaction
+max_client_conn = 1000
+default_pool_size = 20
+min_pool_size = 5
+reserve_pool_size = 5
+reserve_pool_timeout = 3
+server_idle_timeout = 600
+server_lifetime = 3600
+```
+
+Notes:
+
+- Use `pool_mode = transaction`. Prisma does not support session-level features (e.g. `SET` session state, advisory locks held across statements) through a transaction pooler — avoid them in request paths.
+- Point `DATABASE_URL` at PgBouncer (e.g. `postgresql://user:pass@pgbouncer:6432/niffyinsure?pgbouncer=true&connection_limit=1`). The `pgbouncer=true` flag disables prepared statements, which PgBouncer transaction mode does not support.
+- Keep `connection_limit` low (1–5) per backend instance; PgBouncer multiplexes the real connections.
+
+Optimal pool sizing:
+
+- Size `default_pool_size` to roughly `(2 × CPU cores on the Postgres host) + effective_spindle_count`, capped by Postgres `max_connections` minus reserved superuser connections.
+- Keep total PgBouncer server connections (`default_pool_size` + `reserve_pool_size`) comfortably below Postgres `max_connections` (leave ~10% headroom for migrations and admin tooling).
+- For a typical 4-core Postgres host, `default_pool_size = 20` with `reserve_pool_size = 5` is a good starting point; monitor `pg_stat_activity` and PgBouncer `SHOW POOLS` and adjust.
+- Set `max_client_conn` high enough for `backend_instances × connection_limit` plus headroom for migrations and admin sessions.
+
 ---
 
 ## 5. Frontend development (Next.js)

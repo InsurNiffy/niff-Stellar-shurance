@@ -427,6 +427,9 @@ Step-by-step response procedures for the top 10 likely production incidents.
 <!-- handsoff-issue-1796 -->
 - #1796: C-28 Contract — Appeal mechanism: open, vote, and finalize appeal round
 
+<!-- handsoff-issue-2031 -->
+- #2031: bug: memory leak in Horizon event listener after 24h uptime
+
 <!-- handsoff-issue-2058 -->
 - #2058: bug: Stellar transaction memo truncated for long policy IDs
 
