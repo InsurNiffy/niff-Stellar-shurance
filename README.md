@@ -453,6 +453,9 @@ Step-by-step response procedures for the top 10 likely production incidents.
 <!-- handsoff-issue-1796 -->
 - #1796: C-28 Contract — Appeal mechanism: open, vote, and finalize appeal round
 
+<!-- handsoff-issue-2083 -->
+- #2083: chore: consolidate notification templates into a single template engine
+
 <!-- handsoff-issue-2103 -->
 - #2103: perf: lazy-load heavy components on the quote page
 
