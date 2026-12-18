@@ -421,11 +421,40 @@ This runbook covers the top 10 most likely production incidents. For each incide
 5. Confirm the database and services are healthy after cleanup.
 6. Add monitoring/alerting thresholds if the issue was not caught early.
 
----
+### Recommended PgBouncer settings
+
+| Setting | Value | Notes |
+|---|---|---|
+| `pool_mode` | `transaction` | Required for Prisma; do not use `session` mode in production |
+| `max_client_conn` | `1000` | Upper bound on client (app) connections across all instances |
+| `default_pool_size` | `20` | Server connections per `(user, database)` pool |
+| `min_pool_size` | `5` | Warm connections kept ready to avoid cold-start latency |
+| `reserve_pool_size` | `5` | Extra connections allowed when a pool is saturated |
+| `reserve_pool_timeout` | `3` | Seconds a client waits before using the reserve pool |
+| `server_idle_timeout` | `60` | Seconds before an idle server connection is closed |
+| `server_lifetime` | `3600` | Seconds before a server connection is recycled |
+| `client_idle_timeout` | `300` | Seconds before an idle client connection is closed |
+| `query_wait_timeout` | `30` | Seconds a query may wait for a free server connection before failing |
+
+> With `pool_mode = transaction`, session-level features (prepared statements, `SET` outside a transaction, advisory locks held across statements) are not preserved between transactions. Prisma is compatible with transaction pooling; avoid raw session-scoped SQL in application code.
 
 After any incident, write a short post-incident review covering impact, root cause, timeline, and follow-up actions, and link it from the incident channel.
 
----
+### Sizing pools for production
+
+Size the pool from the database's connection limit and the number of backend instances:
+
+```
+server_connections_per_pool = min(default_pool_size, floor(postgres_max_connections * 0.8 / pool_count))
+```
+
+Guidance:
+
+- Keep total PgBouncer server connections (`default_pool_size` × number of pools) at or below **80%** of Postgres `max_connections`, leaving headroom for migrations, admin sessions, and monitoring.
+- Set `max_client_conn` to at least `backend_instances × prisma_connection_limit`, where `prisma_connection_limit` is the per-instance Prisma pool size (default `num_cpus * 2 + 1`).
+- Example: 4 backend instances, Prisma pool of 10 each → `max_client_conn >= 40`; with Postgres `max_connections = 100`, `default_pool_size` should stay at or below `floor(100 * 0.8 / 1) = 80` (the recommended `20` leaves ample headroom).
+- Scale `default_pool_size` up only after confirming Postgres CPU and `pg_stat_activity` wait events are healthy; scale backend instances horizontally before raising pool sizes.
+- Set `query_wait_timeout` low enough that saturated pools fail fast instead of piling up requests, and alert on PgBouncer `pool_wait` metrics.
 
 ## 9. Partner API integration guide
 
