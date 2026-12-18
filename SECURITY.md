@@ -4,6 +4,8 @@
 
 ### Rotation Policy
 
+## Initialization Replay Guard
+
 All API keys used by this project must be rotated on a regular schedule. Long-lived keys are not permitted.
 
 - **Maximum key lifetime:** 90 days. Any key older than 90 days must be rotated immediately.
@@ -47,6 +49,53 @@ Please report security vulnerabilities privately to the maintainers rather than 
 See `contracts/niffyinsure/tests/admin_rotation.rs` for penetration test
 scenarios covering missing/duplicate co-signer rejection and successful
 co-signed acceptance.
+
+## Quarterly External Penetration Testing
+
+An external penetration test of the API and frontend application is scheduled
+**quarterly** (every three months). This section documents the cadence, scope,
+ownership, and the findings log used to track results.
+
+### Cadence and scheduling
+
+- **Frequency:** Once per quarter (Q1–Q4), targeting the production-equivalent
+  staging environment plus a review of the deployed production surface.
+- **Scheduling:** The security owner books the engagement at least 4 weeks
+  before the quarter start and confirms the vendor and scope in writing.
+- **Reminders:** A reminder is sent 6 weeks before the quarter start to book the
+  vendor, and 1 week before the test window to confirm access and contacts.
+- **Test window:** Each engagement runs within the first month of the quarter;
+  results are triaged within 5 business days of report delivery.
+
+### Scope
+
+- **API:** All public and authenticated HTTP endpoints, authentication and
+  session handling, authorization/tenant isolation, input validation, rate
+  limiting, and SSRF-sensitive outbound integrations (webhooks, URL fetchers).
+- **Frontend:** Authentication flows, claim filing, admin surfaces, client-side
+  storage of tokens, CSP/security headers, and dependency exposure.
+- **Out of scope:** Third-party vendor infrastructure and physical security.
+
+### Ownership
+
+| Role | Responsibility |
+| --- | --- |
+| Security owner | Schedules the engagement, owns the vendor relationship, and signs off on closure. |
+| Backend owner | Triages and remediates API findings. |
+| Frontend owner | Triages and remediates frontend findings. |
+| Ops owner | Provides test access, environment snapshots, and verifies fixes in staging. |
+
+### Findings log
+
+Record every finding from each quarterly engagement in the table below. Add a
+new row per finding; keep the log append-only and reference the quarter.
+
+| ID | Quarter | Area (API/Frontend) | Finding | Severity | Remediation owner | Status | Target date |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| PT-YYYY-QN-001 | | | | Critical/High/Medium/Low | | Open/In progress/Fixed/Accepted | |
+
+Status legend: `Open` · `In progress` · `Fixed` · `Accepted` (risk accepted
+with documented justification and expiry).
 
 ## Production Incident Response Runbook
 

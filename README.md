@@ -410,3 +410,5 @@ Step-by-step response procedures for the top 10 likely production incidents.
 <!-- handsoff-issue-2039 -->
 - #2039: bug: N+1 query on policy list with holder profile join
 
+<!-- handsoff-issue-2118 -->
+- #2118: feat: IP allowlist for admin panel access
