@@ -22,6 +22,31 @@ export interface ClaimVoteTally {
   total: number;
 }
 
+/**
+ * Records the moment a claim entered a given status so time-in-state can be
+ * tracked across transitions.
+ */
+export interface ClaimStateTransition {
+  status: ClaimStatus;
+  /** ISO-8601 timestamp when the claim entered this status. */
+  enteredAt: string;
+}
+
+/**
+ * SLA tracking metadata for a claim. `thresholdMs` is the maximum allowed time
+ * in the current state before an SLA breach is raised.
+ */
+export interface ClaimSla {
+  /** ISO-8601 timestamp when the claim entered its current status. */
+  stateEnteredAt: string;
+  /** SLA threshold for the current state, in milliseconds. */
+  thresholdMs: number;
+  /** Whether the current state's SLA threshold has been breached. */
+  breached: boolean;
+  /** ISO-8601 timestamp when the breach was detected, if breached. */
+  breachedAt?: string;
+}
+
 export interface Claim {
   id: string;
   policyId: string;
@@ -34,6 +59,10 @@ export interface Claim {
   /** ISO-8601 timestamp of the voting deadline. */
   deadline: string;
   createdAt: string;
+  /** Ordered history of status transitions used to compute time-in-state. */
+  stateHistory?: ClaimStateTransition[];
+  /** SLA tracking metadata for the claim's current state. */
+  sla?: ClaimSla;
 }
 
 export interface ClaimsFilters {
@@ -52,4 +81,20 @@ export interface ClaimsPage {
 export interface ClaimsQueryParams extends ClaimsFilters {
   cursor?: string;
   limit?: number;
+}
+
+/**
+ * Date range used to filter claims for bulk CSV export. Both bounds are
+ * inclusive ISO-8601 timestamps; omit a bound to leave that side open.
+ */
+export interface ClaimExportDateRange {
+  /** ISO-8601 timestamp lower bound (inclusive). */
+  from?: string;
+  /** ISO-8601 timestamp upper bound (inclusive). */
+  to?: string;
+}
+
+export interface ClaimExportParams extends ClaimExportDateRange {
+  /** Optional status filter applied in addition to the date range. */
+  status?: ClaimStatus;
 }

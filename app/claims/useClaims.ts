@@ -23,6 +23,7 @@ export interface Claim {
   votesAgainst: number;
   quorum: number;
   deadline: string;
+  statusChangedAt?: string;
 }
 
 export interface ClaimsFilters {
@@ -36,7 +37,28 @@ export interface ClaimsPage {
   nextCursor: string | null;
 }
 
+export interface ClaimSlaInfo {
+  claimId: string;
+  status: ClaimStatus;
+  timeInStateMs: number;
+  thresholdMs: number;
+  breached: boolean;
+}
+
+export interface ClaimExportRange {
+  from?: string;
+  to?: string;
+}
+
 const PAGE_SIZE = 20;
+
+const SLA_THRESHOLDS_MS: Record<ClaimStatus, number> = {
+  pending: 48 * 60 * 60 * 1000,
+  approved: 24 * 60 * 60 * 1000,
+  rejected: 24 * 60 * 60 * 1000,
+  paid: 24 * 60 * 60 * 1000,
+  expired: 24 * 60 * 60 * 1000,
+};
 
 async function fetchClaims(
   filters: ClaimsFilters,
@@ -56,6 +78,74 @@ async function fetchClaims(
   return (await res.json()) as ClaimsPage;
 }
 
+export function getClaimSlaInfo(claim: Claim, now: number = Date.now()): ClaimSlaInfo {
+  const thresholdMs = SLA_THRESHOLDS_MS[claim.status];
+  const since = claim.statusChangedAt ? Date.parse(claim.statusChangedAt) : NaN;
+  const timeInStateMs = Number.isNaN(since) ? 0 : Math.max(0, now - since);
+  return {
+    claimId: claim.id,
+    status: claim.status,
+    timeInStateMs,
+    thresholdMs,
+    breached: timeInStateMs > thresholdMs,
+  };
+}
+
+const CSV_COLUMNS: (keyof Claim)[] = [
+  'id',
+  'policyId',
+  'policyType',
+  'amount',
+  'status',
+  'severity',
+  'votesFor',
+  'votesAgainst',
+  'quorum',
+  'deadline',
+  'statusChangedAt',
+];
+
+function escapeCsvValue(value: unknown): string {
+  if (value === null || value === undefined) return '';
+  const str = String(value);
+  if (/[",\n\r]/.test(str)) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+}
+
+export function claimsToCsv(claims: Claim[]): string {
+  const header = CSV_COLUMNS.join(',');
+  const rows = claims.map((claim) =>
+    CSV_COLUMNS.map((col) => escapeCsvValue(claim[col])).join(','),
+  );
+  return [header, ...rows].join('\n');
+}
+
+export async function exportClaimsCsv(range: ClaimExportRange): Promise<void> {
+  const params = new URLSearchParams();
+  if (range.from) params.set('from', range.from);
+  if (range.to) params.set('to', range.to);
+
+  const res = await fetch(`/api/admin/claims/export?${params.toString()}`, {
+    method: 'GET',
+    credentials: 'include',
+  });
+  if (!res.ok) {
+    throw new Error(`Failed to export claims (${res.status})`);
+  }
+
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `claims-export-${new Date().toISOString().slice(0, 10)}.csv`;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+}
+
 export function useClaims(filters: ClaimsFilters) {
   const query = useInfiniteQuery<ClaimsPage, Error, ClaimsPage[], readonly unknown[], string | null>({
     queryKey: ['claims', filters],
@@ -69,8 +159,16 @@ export function useClaims(filters: ClaimsFilters) {
     [query.data],
   );
 
+  const slaBreaches = useMemo(() => {
+    const now = Date.now();
+    return claims
+      .map((claim) => getClaimSlaInfo(claim, now))
+      .filter((info) => info.breached);
+  }, [claims]);
+
   return {
     ...query,
     claims,
+    slaBreaches,
   };
 }
