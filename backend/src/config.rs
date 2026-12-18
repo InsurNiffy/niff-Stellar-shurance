@@ -22,6 +22,80 @@ pub struct NetworkConfig {
     pub contract_ids: HashMap<String, String>,
 }
 
+/// Configurable heuristics used to score claim submissions for fraud risk.
+///
+/// Weights and the high-risk threshold are loaded from the environment so
+/// operators can tune detection without a redeploy:
+///   FRAUD_WEIGHT_<HEURISTIC>  -> e.g. FRAUD_WEIGHT_AMOUNT
+///   FRAUD_HIGH_RISK_THRESHOLD -> score at/above which a claim is flagged
+#[derive(Debug, Clone)]
+pub struct FraudConfig {
+    pub weights: HashMap<String, f64>,
+    pub high_risk_threshold: f64,
+}
+
+impl Default for FraudConfig {
+    fn default() -> Self {
+        let mut weights = HashMap::new();
+        weights.insert("amount".to_string(), 0.4);
+        weights.insert("velocity".to_string(), 0.3);
+        weights.insert("duplicate".to_string(), 0.2);
+        weights.insert("new_account".to_string(), 0.1);
+        Self {
+            weights,
+            high_risk_threshold: 0.7,
+        }
+    }
+}
+
+impl FraudConfig {
+    /// Load fraud scoring configuration from the environment, falling back to
+    /// defaults for any heuristic weight or threshold that is not set.
+    pub fn from_env() -> Self {
+        let mut config = Self::default();
+
+        let weight_prefix = "FRAUD_WEIGHT_";
+        for (key, value) in env::vars() {
+            if let Some(name) = key.strip_prefix(weight_prefix) {
+                if let Ok(parsed) = value.trim().parse::<f64>() {
+                    config.weights.insert(name.to_lowercase(), parsed);
+                }
+            }
+        }
+
+        if let Ok(threshold) = env::var("FRAUD_HIGH_RISK_THRESHOLD") {
+            if let Ok(parsed) = threshold.trim().parse::<f64>() {
+                config.high_risk_threshold = parsed;
+            }
+        }
+
+        config
+    }
+
+    /// Compute a fraud risk score in `[0.0, 1.0]` from per-heuristic signals in
+    /// `[0.0, 1.0]`, weighted by the configured heuristic weights.
+    pub fn score(&self, signals: &HashMap<String, f64>) -> f64 {
+        let mut total_weight = 0.0;
+        let mut weighted_sum = 0.0;
+        for (name, signal) in signals {
+            if let Some(weight) = self.weights.get(name) {
+                let clamped = signal.clamp(0.0, 1.0);
+                weighted_sum += weight * clamped;
+                total_weight += weight;
+            }
+        }
+        if total_weight <= 0.0 {
+            return 0.0;
+        }
+        (weighted_sum / total_weight).clamp(0.0, 1.0)
+    }
+
+    /// Returns true when the given score meets or exceeds the high-risk threshold.
+    pub fn is_high_risk(&self, score: f64) -> bool {
+        score >= self.high_risk_threshold
+    }
+}
+
 #[derive(Debug)]
 pub struct ConfigError(pub String);
 
@@ -161,5 +235,30 @@ mod tests {
         assert!(cfg
             .assert_rpc_passphrase("Test SDF Network ; September 2015")
             .is_ok());
+    }
+
+    #[test]
+    fn fraud_score_uses_configured_weights() {
+        let cfg = FraudConfig::default();
+        let mut signals = HashMap::new();
+        signals.insert("amount".to_string(), 1.0);
+        signals.insert("velocity".to_string(), 0.0);
+        signals.insert("duplicate".to_string(), 0.0);
+        signals.insert("new_account".to_string(), 0.0);
+        let score = cfg.score(&signals);
+        assert!((score - 0.4).abs() < 1e-9);
+        assert!(!cfg.is_high_risk(score));
+    }
+
+    #[test]
+    fn high_risk_flagged_above_threshold() {
+        let cfg = FraudConfig::default();
+        let mut signals = HashMap::new();
+        signals.insert("amount".to_string(), 1.0);
+        signals.insert("velocity".to_string(), 1.0);
+        signals.insert("duplicate".to_string(), 1.0);
+        signals.insert("new_account".to_string(), 1.0);
+        let score = cfg.score(&signals);
+        assert!(cfg.is_high_risk(score));
     }
 }

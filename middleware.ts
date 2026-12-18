@@ -98,14 +98,14 @@ export function middleware(request: NextRequest) {
 
     const redirectResponse = applySecurityHeaders(NextResponse.redirect(redirectUrl));
     redirectResponse.cookies.set(LOCALE_COOKIE, locale, { path: '/', sameSite: 'lax' });
-    return redirectResponse;
+    return applySecurityHeaders(redirectResponse);
   }
 
   const response = applySecurityHeaders(NextResponse.next());
 
   response.cookies.set(LOCALE_COOKIE, pathnameLocale, { path: '/', sameSite: 'lax' });
 
-  return response;
+  return applySecurityHeaders(response);
 }
 
 export const config = {

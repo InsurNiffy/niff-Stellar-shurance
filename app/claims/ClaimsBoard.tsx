@@ -12,9 +12,16 @@ export interface ClaimNote {
 
 export interface Claim {
   id: string;
-  title: string;
-  status: string;
-  claimant: string;
+  policyId: string;
+  policyType: string;
+  amount: number;
+  status: ClaimStatus;
+  severity: ClaimSeverity;
+  votesFor: number;
+  votesAgainst: number;
+  quorum: number;
+  deadline: string;
+  statusChangedAt?: string;
   notes?: ClaimNote[];
 }
 
