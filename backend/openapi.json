@@ -2,11 +2,170 @@
   "openapi": "3.0.0",
   "info": {
     "title": "Handsoff API",
-    "description": "OpenAPI specification generated from NestJS decorators",
+    "description": "OpenAPI specification covering core endpoints including Q3 additions",
     "version": "1.0",
     "contact": {}
   },
-  "paths": {},
-  "components": {},
-  "tags": []
+  "servers": [
+    { "url": "/", "description": "Current API host" }
+  ],
+  "paths": {
+    "/ping": {
+      "get": {
+        "tags": ["system"],
+        "summary": "Liveness probe",
+        "responses": { "200": { "description": "Service is alive" } }
+      }
+    },
+    "/v1/events/stream": {
+      "get": {
+        "tags": ["events"],
+        "summary": "Server-sent events stream",
+        "responses": { "200": { "description": "Event stream" } }
+      }
+    },
+    "/v1/events/token": {
+      "post": {
+        "tags": ["events"],
+        "summary": "Issue short-lived stream token",
+        "responses": { "200": { "description": "Token issued" } }
+      }
+    },
+    "/tx/build": {
+      "post": {
+        "tags": ["tx"],
+        "summary": "Build transaction",
+        "responses": { "200": { "description": "Transaction built" } }
+      }
+    },
+    "/tx/submit": {
+      "post": {
+        "tags": ["tx"],
+        "summary": "Submit transaction",
+        "responses": { "200": { "description": "Transaction submitted" } }
+      }
+    },
+    "/tx/enqueue": {
+      "post": {
+        "tags": ["tx"],
+        "summary": "Enqueue transaction",
+        "responses": { "200": { "description": "Transaction enqueued" } }
+      }
+    },
+    "/tx/status/{jobId}": {
+      "get": {
+        "tags": ["tx"],
+        "summary": "Get job status",
+        "responses": { "200": { "description": "Job status" } }
+      }
+    },
+    "/v1/tenant/config": {
+      "get": {
+        "tags": ["tenant"],
+        "summary": "Tenant config",
+        "responses": { "200": { "description": "Tenant configuration" } }
+      }
+    },
+    "/v1/tenant/onboard": {
+      "post": {
+        "tags": ["tenant"],
+        "summary": "Onboard tenant",
+        "responses": { "200": { "description": "Tenant onboarded" } }
+      }
+    },
+    "/support/tickets": {
+      "get": { "tags": ["support"], "summary": "List tickets", "responses": { "200": { "description": "Tickets list" } } },
+      "post": { "tags": ["support"], "summary": "Create ticket", "responses": { "201": { "description": "Ticket created" } } }
+    },
+    "/support/tickets/{id}": {
+      "get": { "tags": ["support"], "summary": "Get ticket", "responses": { "200": { "description": "Ticket" } } }
+    },
+    "/support/tickets/{id}/replies": {
+      "post": { "tags": ["support"], "summary": "Add reply", "responses": { "201": { "description": "Reply added" } } }
+    },
+    "/support/tickets/{id}/typing": {
+      "get": { "tags": ["support"], "summary": "Typing status", "responses": { "200": { "description": "Typing status" } } },
+      "post": { "tags": ["support"], "summary": "Set typing", "responses": { "200": { "description": "Typing set" } } },
+      "delete": { "tags": ["support"], "summary": "Clear typing", "responses": { "200": { "description": "Typing cleared" } } }
+    },
+    "/support/faq": {
+      "get": { "tags": ["support"], "summary": "List FAQ", "responses": { "200": { "description": "FAQ list" } } },
+      "post": { "tags": ["support"], "summary": "Create FAQ", "responses": { "201": { "description": "FAQ created" } } }
+    },
+    "/support/faq/{faqId}/expand": {
+      "post": { "tags": ["support"], "summary": "Expand FAQ", "responses": { "200": { "description": "Expanded" } } }
+    },
+    "/admin/webhooks": {
+      "delete": { "tags": ["admin"], "summary": "Delete webhook", "responses": { "200": { "description": "Deleted" } } }
+    },
+    "/webhooks/subscriptions": {
+      "get": { "tags": ["webhooks"], "summary": "List subscriptions", "responses": { "200": { "description": "Subscriptions" } } },
+      "patch": { "tags": ["webhooks"], "summary": "Update subscription", "responses": { "200": { "description": "Updated" } } },
+      "delete": { "tags": ["webhooks"], "summary": "Delete subscription", "responses": { "200": { "description": "Deleted" } } }
+    },
+    "/admin/webhooks/dlq/{id}/retry": {
+      "post": { "tags": ["admin"], "summary": "Retry DLQ", "responses": { "200": { "description": "Retried" } } }
+    },
+    "/claims": {
+      "post": { "tags": ["claims"], "summary": "Create claim", "responses": { "201": { "description": "Claim created" } } }
+    },
+    "/ramp/config": {
+      "get": { "tags": ["ramp"], "summary": "Ramp config", "responses": { "200": { "description": "Config" } } }
+    },
+    "/ramp/quote": {
+      "post": { "tags": ["ramp"], "summary": "Ramp quote", "responses": { "200": { "description": "Quote" } } }
+    },
+    "/ramp/initiate": {
+      "post": { "tags": ["ramp"], "summary": "Initiate ramp", "responses": { "200": { "description": "Initiated" } } }
+    },
+    "/ramp/deposit": {
+      "post": { "tags": ["ramp"], "summary": "Ramp deposit", "responses": { "200": { "description": "Deposit" } } }
+    },
+    "/ramp/withdraw": {
+      "post": { "tags": ["ramp"], "summary": "Ramp withdraw", "responses": { "200": { "description": "Withdraw" } } }
+    },
+    "/ramp/webhook": {
+      "post": { "tags": ["ramp"], "summary": "Ramp webhook", "responses": { "200": { "description": "Webhook" } } }
+    },
+    "/quote/generate-premium": {
+      "post": { "tags": ["quote"], "summary": "Generate premium", "responses": { "200": { "description": "Premium" } } }
+    },
+    "/profile/{id}": {
+      "get": { "tags": ["profile"], "summary": "Get profile", "responses": { "200": { "description": "Profile" } } },
+      "patch": { "tags": ["profile"], "summary": "Update profile", "responses": { "200": { "description": "Updated" } } },
+      "delete": { "tags": ["profile"], "summary": "Delete profile", "responses": { "200": { "description": "Deleted" } } }
+    },
+    "/posts/{id}": {
+      "get": { "tags": ["posts"], "summary": "Get post", "responses": { "200": { "description": "Post" } } },
+      "patch": { "tags": ["posts"], "summary": "Update post", "responses": { "200": { "description": "Updated" } } },
+      "delete": { "tags": ["posts"], "summary": "Delete post", "responses": { "200": { "description": "Deleted" } } }
+    },
+    "/policy/renewal/quote": {
+      "post": { "tags": ["policy"], "summary": "Renewal quote", "responses": { "200": { "description": "Quote" } } }
+    },
+    "/policy/renewal/build-transaction": {
+      "post": { "tags": ["policy"], "summary": "Renewal build-tx", "responses": { "200": { "description": "Built" } } }
+    },
+    "/health": {
+      "get": { "tags": ["system"], "summary": "Health check", "responses": { "200": { "description": "Healthy" } } }
+    }
+  },
+  "components": {
+    "schemas": {}
+  },
+  "tags": [
+    { "name": "system", "description": "System endpoints" },
+    { "name": "events", "description": "Event stream" },
+    { "name": "tx", "description": "Transactions" },
+    { "name": "tenant", "description": "Tenancy" },
+    { "name": "support", "description": "Support" },
+    { "name": "admin", "description": "Admin" },
+    { "name": "webhooks", "description": "Webhooks" },
+    { "name": "claims", "description": "Claims" },
+    { "name": "ramp", "description": "On/off ramp" },
+    { "name": "quote", "description": "Quotes" },
+    { "name": "profile", "description": "Profiles" },
+    { "name": "posts", "description": "Posts" },
+    { "name": "policy", "description": "Policies" }
+  ]
 }

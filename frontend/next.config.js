@@ -56,6 +56,42 @@ const nextConfig = {
   experimental: {
     optimizePackageImports: ['recharts', 'lucide-react'],
   },
+  // CDN caching headers for static frontend assets (Issue #2111).
+  // Immutable versioned assets get long-lived cache headers; HTML is
+  // revalidated on each request so deploys take effect quickly.
+  async headers() {
+    return [
+      {
+        source: '/_next/static/:path*',
+        headers: [
+          {
+            key: 'Cache-Control',
+            value: 'public, max-age=31536000, immutable',
+          },
+          { key: 'ETag', value: 'true' },
+        ],
+      },
+      {
+        source: '/(.*\\.(?:png|jpg|jpeg|gif|svg|ico|woff|woff2|ttf|otf))',
+        headers: [
+          {
+            key: 'Cache-Control',
+            value: 'public, max-age=31536000, immutable',
+          },
+          { key: 'ETag', value: 'true' },
+        ],
+      },
+      {
+        source: '/:path*',
+        headers: [
+          {
+            key: 'Cache-Control',
+            value: 'public, max-age=0, must-revalidate',
+          },
+        ],
+      },
+    ];
+  },
   webpack(config, { isServer }) {
     if (!isServer) {
       // Route-level code splitting for heavy components.

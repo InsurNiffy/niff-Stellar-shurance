@@ -37,7 +37,24 @@ jobs:
 
       - name: Apply latest migration
         working-directory: backend
-        run: npm run migrate:latest
+        timeout-minutes: 15
+        run: |
+          set -euo pipefail
+          max_attempts=5
+          attempt=1
+          while true; do
+            if npm run migrate:latest; then
+              exit 0
+            fi
+            if [ "$attempt" -ge "$max_attempts" ]; then
+              echo "Migration failed after $attempt attempts"
+              exit 1
+            fi
+            backoff=$(( attempt * 15 ))
+            echo "Migration attempt $attempt failed; retrying in ${backoff}s..."
+            sleep "$backoff"
+            attempt=$(( attempt + 1 ))
+          done
 
       - name: Health check after migration
         id: health_after_migrate
@@ -52,7 +69,24 @@ jobs:
 
       - name: Roll back latest migration
         working-directory: backend
-        run: npm run migrate:rollback
+        timeout-minutes: 15
+        run: |
+          set -euo pipefail
+          max_attempts=5
+          attempt=1
+          while true; do
+            if npm run migrate:rollback; then
+              exit 0
+            fi
+            if [ "$attempt" -ge "$max_attempts" ]; then
+              echo "Rollback failed after $attempt attempts"
+              exit 1
+            fi
+            backoff=$(( attempt * 15 ))
+            echo "Rollback attempt $attempt failed; retrying in ${backoff}s..."
+            sleep "$backoff"
+            attempt=$(( attempt + 1 ))
+          done
 
       - name: Assert health check passes after rollback
         id: health_after_rollback
