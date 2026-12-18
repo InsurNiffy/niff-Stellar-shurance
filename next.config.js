@@ -31,27 +31,35 @@ const connectSrc = Array.from(
   new Set([...API_ENDPOINTS, ...IPFS_GATEWAYS, ...STELLAR_RPC]),
 );
 
+const cspDirectives = [
+  "default-src 'self'",
+  // No 'unsafe-eval' or 'unsafe-inline' in production script-src.
+  isDev
+    ? "script-src 'self' 'unsafe-eval' 'unsafe-inline'"
+    : "script-src 'self'",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob: https:",
+  "font-src 'self' data:",
+  `connect-src ${connectSrc.join(' ')}`,
+  "frame-ancestors 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+  "object-src 'none'",
+  "require-trusted-types-for 'script'",
+  'trusted-types default',
+  'upgrade-insecure-requests',
+];
+
+const cspValue = cspDirectives.join('; ');
+
 const securityHeaders = [
   {
     key: 'Content-Security-Policy',
-    value: [
-      "default-src 'self'",
-      // No 'unsafe-eval' or 'unsafe-inline' in production script-src.
-      isDev
-        ? "script-src 'self' 'unsafe-eval' 'unsafe-inline'"
-        : "script-src 'self'",
-      "style-src 'self' 'unsafe-inline'",
-      "img-src 'self' data: blob: https:",
-      "font-src 'self' data:",
-      `connect-src ${connectSrc.join(' ')}`,
-      "frame-ancestors 'none'",
-      "base-uri 'self'",
-      "form-action 'self'",
-      "object-src 'none'",
-      "require-trusted-types-for 'script'",
-      'trusted-types default',
-      'upgrade-insecure-requests',
-    ].join('; '),
+    value: cspValue,
+  },
+  {
+    key: 'Content-Security-Policy-Report-Only',
+    value: cspValue,
   },
   {
     key: 'Report-To',
