@@ -1,104 +1,71 @@
+# Security Policy
 
+## Supported Versions
 
-## Initialization Replay Guard
+Use this section to tell people about which versions of your project are
+currently being supported with security updates.
 
-The contract's `initialize` entrypoint includes a replay guard that prevents
-re-initialization after deployment. The guard works as follows:
+| Version | Supported          |
+| ------- | ------------------ |
+| 5.1.x   | :white_check_mark: |
+| 5.0.x   | :x:                |
+| 4.0.x   | :white_check_mark: |
+| < 4.0   | :x:                |
 
-1. **Check first, write never:** Before any state mutation, `initialize`
-   checks `env.storage().instance().has(&DataKey::Admin)`. If the key exists,
-   it returns `Err(InitError::AlreadyInitialized)` immediately.
+## Reporting a Vulnerability
 
-2. **No partial writes:** Because the guard fires before `set_admin`,
-   `set_token`, or any other storage write, a replay attempt cannot corrupt
-   existing configuration — not even partially.
+Use this section to tell people how to report a vulnerability.
 
-3. **Attacker scenarios blocked:**
-   - Re-calling init with a different admin address → reverts
-   - Re-calling init with a different token address → reverts
-   - Re-calling init with the same arguments → reverts
+Tell them where to go, how often they can expect to get an update on a
+reported vulnerability, what to expect if the vulnerability is accepted or
+declined, etc.
 
-4. **Error type:** `InitError::AlreadyInitialized` (discriminant 1)
+## Database Connection Pooling (Production)
 
-### Test coverage
+Production deployments should front the database with PgBouncer to bound
+connection usage and protect the database from connection storms.
 
-See `contracts/niffyinsure/tests/init_replay_guard.rs` for automated tests
-that verify second-call revert behavior with same args, different admin, and
-different token.
+### Recommended PgBouncer settings
 
-## Admin Rotation Co-Signer Requirement
+```ini
+[databases]
+app = host=db.internal port=5432 dbname=app
 
-The multi-step admin rotation flow enforces a co-signer requirement on the
-`accept_admin` entrypoint to prevent a single compromised key from unilaterally
-taking over admin control.
+[pgbouncer]
+pool_mode = transaction
+max_client_conn = 1000
+default_pool_size = 20
+min_pool_size = 5
+reserve_pool_size = 5
+reserve_pool_timeout = 3
+max_db_connections = 100
+server_idle_timeout = 600
+server_lifetime = 3600
+client_idle_timeout = 300
+query_wait_timeout = 30
+```
 
-1. **Distinct co-signer required:** `accept_admin` requires a second address
-   (`co_signer`) to authorize the rotation in addition to the pending new admin.
+- `pool_mode = transaction` gives the best multiplexing for typical
+  request/response workloads. Use `session` only for clients that rely on
+  session state (prepared statements, advisory locks, `SET` without
+  `LOCAL`).
+- `max_client_conn` caps total client connections across all app instances.
+- `max_db_connections` caps the connections PgBouncer opens to PostgreSQL and
+  must stay below the database's `max_connections`.
+- Timeouts (`query_wait_timeout`, `server_idle_timeout`, `client_idle_timeout`)
+  prevent stuck clients and idle servers from exhausting the pool.
 
-2. **Co-signer must be distinct:** The co-signer must differ from both the
-   pending new admin and the current admin. A rotation where the co-signer
-   equals either party is rejected.
+### Sizing pools
 
-3. **Attacker scenarios blocked:**
-   - Calling `accept_admin` without a co-signer → reverts
-   - Calling `accept_admin` with the co-signer equal to the new admin → reverts
-   - Calling `accept_admin` with the co-signer equal to the current admin → reverts
-
-4. **Error type:** `AdminError::InvalidCoSigner`
-
-### Test coverage
-
-See `contracts/niffyinsure/tests/admin_rotation.rs` for penetration test
-scenarios covering missing/duplicate co-signer rejection and successful
-co-signed acceptance.
-
-## Mainnet Launch Readiness Checklist
-
-Tracking issue: #1718. **Priority: Critical. Layer: All.**
-
-All items below must be resolved before deploying with
-`STELLAR_NETWORK=mainnet`. Each item lists its status, an owner placeholder,
-and acceptance criteria. Update status as work lands; do not flip an item to
-`Done` without the acceptance criteria being demonstrably met.
-
-Status legend: `TODO` · `In progress` · `Blocked` · `Done`
-
-### Contract
-
-| Item | Status | Owner | Acceptance criteria |
-| --- | --- | --- | --- |
-| Multi-sig admin for treasury sweeps | TODO | @contract-owner | Treasury sweep entrypoints require M-of-N admin signatures; single-key sweep path removed; tests cover threshold and below-threshold rejection. |
-| Event replay protection (nonce enforcement) | TODO | @contract-owner | Every state-changing event carries a monotonic nonce; replayed or out-of-order events revert; tests cover replay and gap cases. |
-| Oracle sign-then-verify pipeline | TODO | @contract-owner | Oracle submissions are signed off-chain and verified on-chain before state mutation; invalid signatures revert; tests cover tampered payloads. |
-| Admin rotation co-signer enforcement | TODO | @contract-owner | Admin rotation requires co-signature from the outgoing admin; unauthorized rotations revert; tests cover missing and mismatched co-signer. |
-
-### Backend
-
-| Item | Status | Owner | Acceptance criteria |
-| --- | --- | --- | --- |
-| Multi-tenant query isolation audit | TODO | @backend-owner | Audit confirms every query is scoped by tenant; cross-tenant access attempts are denied and covered by tests. |
-| Chain module network passphrase validation | TODO | @backend-owner | Chain module validates the configured network passphrase against `STELLAR_NETWORK`; mismatches fail fast at startup. |
-| Per-wallet rate limits for claim filing | TODO | @backend-owner | Claim filing is rate-limited per wallet; exceeding the limit returns a clear error; tests cover limit and reset behavior. |
-| Webhook SSRF periodic re-validation | TODO | @backend-owner | Webhook URLs are re-validated on a schedule against the SSRF allowlist; newly disallowed targets are disabled and logged. |
-| GDPR right-to-erasure implementation | TODO | @backend-owner | Erasure requests remove or anonymize all personal data across stores; audit trail retained; tests cover end-to-end erasure. |
-| JWT secret rotation schedule | TODO | @backend-owner | Documented rotation schedule with overlapping validity window; rotation runbook exists and has been exercised. |
-
-### Frontend
-
-| Item | Status | Owner | Acceptance criteria |
-| --- | --- | --- | --- |
-| Cookie consent gate for analytics | TODO | @frontend-owner | Analytics load only after explicit consent; no tracking cookies set pre-consent; verified in browser. |
-| Performance budget CI gate | TODO | @frontend-owner | CI fails when bundle size or key web-vitals exceed the documented budget. |
-| Claim filing accessibility audit | TODO | @frontend-owner | Claim filing flow passes WCAG 2.1 AA audit; findings resolved or tracked with owners. |
-| CSP allowlist audit and tighten | TODO | @frontend-owner | CSP allowlist reviewed; unused origins removed; policy enforced in production. |
-
-### Ops
-
-| Item | Status | Owner | Acceptance criteria |
-| --- | --- | --- | --- |
-| Contract E2E smoke tests on testnet | TODO | @ops-owner | Smoke suite runs against testnet in CI and passes on the release candidate. |
-| gitleaks pre-commit hook installed | TODO | @ops-owner | gitleaks hook is installed and documented; a seeded secret is caught locally. |
-| IPFS gateway allowlist enforcement | TODO | @ops-owner | Only allowlisted IPFS gateways are used; non-allowlisted gateways are rejected and logged. |
-| Cargo audit exceptions reviewed | TODO | @ops-owner | Every `cargo audit` exception is reviewed, justified, and has an expiry date. |
-| DR drill completed and documented | TODO | @ops-owner | DR drill executed per `docs/ops/disaster-recovery-runbook.md`; results documented with RTO/RPO measured. |
-| Contract upgrade rollback procedure documented | TODO | @ops-owner | Rollback procedure documented and reviewed; steps verified in a dry run. |
+1. Determine the database connection budget: `max_connections` minus
+   superuser/reserved connections and connections used by migrations or
+   admin tooling. Leave at least 10% headroom.
+2. Divide the remaining budget across PgBouncer instances (one per
+   availability zone or service) to set `max_db_connections`.
+3. Size `default_pool_size` per database/user pair so that
+   `default_pool_size * number_of_pools <= max_db_connections`.
+4. Size `max_client_conn` from application concurrency:
+   `max_client_conn >= service_instances * connections_per_instance`.
+5. Start conservative (e.g. `default_pool_size = 20`) and tune based on
+   observed wait times and database CPU; avoid oversized pools, which
+   increase contention and memory pressure.

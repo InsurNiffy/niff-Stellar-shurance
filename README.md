@@ -53,6 +53,51 @@ Copy `frontend/.env.example` → `frontend/.env.local`.
 - All other variables are **server-only** — never import them in Client Components.
   Use `import '@/lib/server-guard'` at the top of server-only modules to enforce this at build time.
 
+## Database Connection Pooling (Production)
+
+Production deployments sit behind **PgBouncer** in front of PostgreSQL to keep
+connection counts bounded as service instances scale horizontally.
+
+### PgBouncer settings
+
+| Setting | Value | Notes |
+| --- | --- | --- |
+| `pool_mode` | `transaction` | Required for high concurrency; avoids holding a server connection per idle client. |
+| `max_client_conn` | `1000` | Upper bound on client connections accepted by PgBouncer. |
+| `default_pool_size` | `20` | Server connections per user/database pair. |
+| `min_pool_size` | `5` | Warm connections kept ready to avoid cold-start latency. |
+| `reserve_pool_size` | `5` | Extra connections allowed when the pool is saturated. |
+| `reserve_pool_timeout` | `3` | Seconds a client waits before a reserve connection is granted. |
+| `server_idle_timeout` | `600` | Close idle server connections after 10 minutes. |
+| `server_lifetime` | `3600` | Recycle server connections hourly. |
+| `client_idle_timeout` | `300` | Drop idle client connections after 5 minutes. |
+| `query_wait_timeout` | `30` | Fail queries that wait longer than 30s for a connection. |
+
+> Note: `transaction` pooling does not support session-level features (prepared
+> statements, `SET` session state, advisory locks). Ensure the application does
+> not rely on these, or use `session` pooling for those specific connections.
+
+### Sizing pools
+
+Size pools relative to the database's `max_connections` and the number of
+service instances:
+
+```
+total_server_connections = instances × default_pool_size
+```
+
+Keep `total_server_connections` comfortably below PostgreSQL's
+`max_connections` (leave headroom for admin, migrations, and monitoring):
+
+- Reserve ~20% of `max_connections` for non-pooled connections.
+- Example: `max_connections = 200`, 4 app instances →
+  `default_pool_size = floor(200 × 0.8 / 4) = 40` (cap at `20`–`25` per pool
+  for predictable latency).
+- Prefer more, smaller pools over one large pool; scale instances before
+  raising `default_pool_size`.
+- Monitor `pgbouncer.pools` and `pgbouncer.stats` to tune `reserve_pool_size`
+  under load.
+
 ## Mainnet Launch Readiness
 
 Tracking checklist for all items that must be resolved before deploying with
