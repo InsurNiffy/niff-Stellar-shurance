@@ -16,6 +16,34 @@ const EMPTY_DRAFT: ClaimDraft = {
 
 const STORAGE_PREFIX = 'claim-draft:';
 
+/** Supporting documents older than this many days trigger a warning. */
+export const DOCUMENT_EXPIRY_DAYS = 90;
+
+const MS_PER_DAY = 24 * 60 * 60 * 1000;
+
+/**
+ * Returns true when a supporting document's last-modified date is older than
+ * `DOCUMENT_EXPIRY_DAYS` at the time of submission.
+ */
+export function isDocumentExpired(
+  lastModified: number,
+  now: number = Date.now(),
+): boolean {
+  if (!Number.isFinite(lastModified) || lastModified <= 0) return false;
+  return now - lastModified > DOCUMENT_EXPIRY_DAYS * MS_PER_DAY;
+}
+
+/**
+ * Returns the subset of files that are older than the expiry window so the
+ * wizard can warn the user before submitting.
+ */
+export function getExpiredDocuments(
+  files: Array<{ name: string; lastModified: number }>,
+  now: number = Date.now(),
+): Array<{ name: string; lastModified: number }> {
+  return files.filter((file) => isDocumentExpired(file.lastModified, now));
+}
+
 function storageKey(key: string): string {
   return `${STORAGE_PREFIX}${key}`;
 }
@@ -44,7 +72,9 @@ function readDraft(key: string): ClaimDraft {
 export function useDraftPersistence(key: string) {
   const [draft, setDraft] = useState<ClaimDraft>(EMPTY_DRAFT);
   const [hydrated, setHydrated] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const submittingRef = useRef(false);
 
   useEffect(() => {
     setDraft(readDraft(key));
@@ -84,5 +114,22 @@ export function useDraftPersistence(key: string) {
     }
   }, [key]);
 
-  return { draft, updateField, clearDraft, hydrated };
+  /**
+   * Guards the claim submit path against double-clicks: a second call while a
+   * submission is already pending is ignored, and `submitting` is exposed so
+   * the Submit control can be disabled for clear UI feedback.
+   */
+  const submitClaim = useCallback(async (submit: () => Promise<void>) => {
+    if (submittingRef.current) return;
+    submittingRef.current = true;
+    setSubmitting(true);
+    try {
+      await submit();
+    } finally {
+      submittingRef.current = false;
+      setSubmitting(false);
+    }
+  }, []);
+
+  return { draft, updateField, clearDraft, hydrated, submitting, submitClaim };
 }

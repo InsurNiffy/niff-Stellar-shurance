@@ -106,6 +106,34 @@ export function WalletAddress({
     );
   }
 
+  return (
+    <span className="inline-flex items-center gap-1 font-mono text-sm text-gray-900">
+      <span title={address}>{truncateAddress(address)}</span>
+      {showCopy && (
+        <button
+          type="button"
+          onClick={handleCopy}
+          aria-label={copied ? 'Address copied' : 'Copy address'}
+          className="rounded p-0.5 text-gray-500 hover:bg-gray-100 hover:text-gray-900"
+        >
+          {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+        </button>
+      )}
+      {showExplorer && (
+        <a
+          href={explorerUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label="View on Stellar Explorer"
+          className="rounded p-0.5 text-gray-500 hover:bg-gray-100 hover:text-gray-900"
+        >
+          <ExternalLink className="h-3.5 w-3.5" />
+        </a>
+      )}
+    </span>
+  );
+}
+
 interface LedgerCountdownProps {
   targetLedger: number;
   currentLedger: number;
@@ -244,31 +272,6 @@ interface PolicyCardProps {
   locale?: string;
 }
 
-export function PolicyCard({ policy }: PolicyCardProps) {
-  const headingId = `policy-card-${policy.id}-heading`;
-  return (
-    <li
-      className="rounded-lg border border-gray-200 bg-white p-4 shadow-sm md:hidden"
-      aria-labelledby={headingId}
-    >
-    
-    </span>
-  );
-}
-
-interface PolicyCardProps {
-  policy: {
-    id: string;
-    name: string;
-    holder: string;
-    coverage: string;
-    status: string;
-  };
-  network?: string;
-  decimals?: number;
-  locale?: string;
-}
-
 export function PolicyCard({ policy, network = 'testnet', decimals, locale }: PolicyCardProps) {
   const headingId = `policy-card-${policy.id}-heading`;
   return (
@@ -297,14 +300,7 @@ export function PolicyCard({ policy, network = 'testnet', decimals, locale }: Po
           <dd>{policy.coverage}</dd>
         </div>
       </dl>
-          </dd>
-        </div>
-        <div className="flex items-center justify-between">
-          <dt className="text-muted-foreground">Coverage</dt>
-          <dd>{policy.coverage}</dd>
-        </div>
-      </dl>
-    </div>
+    </li>
   );
 }
 
@@ -322,5 +318,3 @@ export function PolicyTableRow({ policy, decimals, locale }: PolicyTableRowProps
         <div className="text-xs text-gray-500">{policy.asset}</div>
       </td>
       <td className="p
-
-/* … truncated 5321 chars — edit only what you need near the top … */
