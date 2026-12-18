@@ -23,6 +23,21 @@ Open [http://localhost:3000](http://localhost:3000).
 - Node.js `>=22` (see `.nvmrc`)
 - npm `>=10`
 
+## Local Development Seed Data
+
+Populate your local database with realistic sample users, policies, and claims
+(claims reference existing policies and users) for development and manual QA.
+
+```bash
+# From the repo root — seeds the local database only
+npm run seed:dev
+```
+
+The seed script refuses to run when `NODE_ENV=production` or when the database
+URL points at a non-local host, so it cannot touch production data. It is
+idempotent: re-running it upserts the same sample records instead of
+duplicating them.
+
 ## Project Structure
 
 ```
@@ -52,6 +67,151 @@ Copy `frontend/.env.example` → `frontend/.env.local`.
 - `NEXT_PUBLIC_*` variables are safe for the browser.
 - All other variables are **server-only** — never import them in Client Components.
   Use `import '@/lib/server-guard'` at the top of server-only modules to enforce this at build time.
+
+## API Integration Guide (Partners)
+
+This guide walks partners through integrating with the NiffyInsur REST and
+GraphQL APIs. It covers credentials, environment configuration, concrete
+request/response examples, and error handling.
+
+### 1. Credentials & Environment Configuration
+
+1. Request partner API credentials from the NiffyInsur team. You will receive:
+   - `PARTNER_API_KEY` — sent as a bearer token on every request.
+   - `PARTNER_API_SECRET` — used only server-side to sign requests; never ship it to a browser or mobile client.
+2. Configure your environment (server-side only):
+
+```bash
+# .env.local (server-only — do NOT prefix with NEXT_PUBLIC_)
+NIFFY_API_BASE_URL=https://api.niffyinsur.example
+NIFFY_GRAPHQL_URL=https://api.niffyinsur.example/graphql
+PARTNER_API_KEY=your-api-key
+PARTNER_API_SECRET=your-api-secret
+```
+
+3. Point at the sandbox first (`https://sandbox.api.niffyinsur.example`) and
+   switch to production only after your integration passes sandbox checks.
+
+### 2. REST API Integration
+
+All REST requests require the `Authorization` header and `Content-Type`.
+
+**Step 1 — Verify connectivity**
+
+```bash
+curl -X GET "$NIFFY_API_BASE_URL/v1/health" \
+  -H "Authorization: Bearer $PARTNER_API_KEY"
+```
+
+Response:
+
+```json
+{ "status": "ok", "version": "1.0.0" }
+```
+
+**Step 2 — Create a policy**
+
+```bash
+curl -X POST "$NIFFY_API_BASE_URL/v1/policies" \
+  -H "Authorization: Bearer $PARTNER_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "asset": "XLM",
+    "coverageAmount": "1000.00",
+    "beneficiary": "GABC...XYZ"
+  }'
+```
+
+Response (`201 Created`):
+
+```json
+{
+  "id": "pol_123",
+  "status": "active",
+  "asset": "XLM",
+  "coverageAmount": "1000.00",
+  "createdAt": "2025-01-01T00:00:00Z"
+}
+```
+
+**Step 3 — File a claim**
+
+```bash
+curl -X POST "$NIFFY_API_BASE_URL/v1/policies/pol_123/claims" \
+  -H "Authorization: Bearer $PARTNER_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{ "description": "Covered event", "evidence": ["https://..."] }'
+```
+
+### 3. GraphQL API Integration
+
+GraphQL requests are `POST`ed to `NIFFY_GRAPHQL_URL` with the same bearer
+token.
+
+**Step 1 — Query a policy**
+
+```bash
+curl -X POST "$NIFFY_GRAPHQL_URL" \
+  -H "Authorization: Bearer $PARTNER_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "query": "query($id: ID!) { policy(id: $id) { id status asset coverageAmount } }",
+    "variables": { "id": "pol_123" }
+  }'
+```
+
+Response:
+
+```json
+{
+  "data": {
+    "policy": {
+      "id": "pol_123",
+      "status": "active",
+      "asset": "XLM",
+      "coverageAmount": "1000.00"
+    }
+  }
+}
+```
+
+**Step 2 — Mutate (file a claim)**
+
+```bash
+curl -X POST "$NIFFY_GRAPHQL_URL" \
+  -H "Authorization: Bearer $PARTNER_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "query": "mutation($policyId: ID!, $description: String!) { fileClaim(policyId: $policyId, description: $description) { id status } }",
+    "variables": { "policyId": "pol_123", "description": "Covered event" }
+  }'
+```
+
+### 4. Error Handling
+
+REST errors return a non-2xx status with a JSON body:
+
+```json
+{ "error": { "code": "POLICY_NOT_FOUND", "message": "No policy with id pol_999" } }
+```
+
+GraphQL errors return `200` with an `errors` array:
+
+```json
+{ "data": null, "errors": [{ "message": "Policy not found", "extensions": { "code": "POLICY_NOT_FOUND" } }] }
+```
+
+Guidance:
+
+- `401` / `UNAUTHENTICATED` — missing or invalid `PARTNER_API_KEY`; rotate credentials.
+- `403` / `FORBIDDEN` — key lacks scope for the resource.
+- `404` / `NOT_FOUND` — resource does not exist; verify the ID.
+- `422` / `VALIDATION_ERROR` — inspect `message` and fix the payload.
+- `429` — back off with exponential retry and honor `Retry-After`.
+- `5xx` — retry idempotent requests with backoff; log the request ID for support.
+
+Always check both the HTTP status and the response body before treating a
+request as successful.
 
 ## Load Testing (k6)
 
@@ -195,7 +355,18 @@ Step-by-step response procedures for the top 10 likely production incidents.
     - Frontend: discussion thread UI, TxStatusDialog
 
 <!-- handsoff-issue-1619 -->
-- #1619: Backend: SSE real-time updates — Redis pub/sub for multi-instance claim status
+- #1619: Backend: SSE real-time updates — Redis pub/sub for multi-instanc
+
+` (apply to this umbrella and all linked issues)
+  - All linked issues must link back to this umbrella (#1706)
+  - Scope covers all layers: contract, backend, frontend
+  - Linked work:
+    - Contract: status history log, keeper entrypoints, withdraw claim
+    - Backend: policy expiry keeper, appeal finalize keeper, claim discussion threads
+    - Frontend: discussion thread UI, TxStatusDialog
+
+<!-- handsoff-issue-1619 -->
+- #1619: Backend: SSE real-time updates — Redis pub/sub for multi-instanc
 
 <!-- handsoff-issue-1782 -->
 - #1782: C-14 Contract — External calculator integration with ABI check and fallback
@@ -238,3 +409,4 @@ Step-by-step response procedures for the top 10 likely production incidents.
 
 <!-- handsoff-issue-2039 -->
 - #2039: bug: N+1 query on policy list with holder profile join
+

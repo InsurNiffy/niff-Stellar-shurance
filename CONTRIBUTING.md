@@ -380,3 +380,116 @@ This runbook covers the top 10 most likely production incidents. For each incide
 4. Expand the volume if cleanup is insufficient.
 5. Confirm the database and services are healthy after cleanup.
 6. Add monitoring/alerting thresholds if the issue was not caught early.
+
+---
+
+## 9. Partner API integration guide
+
+This section walks partners through integrating with the NiffyInsure REST and GraphQL APIs.
+
+### 9.1 Credentials and environment configuration
+
+1. Request partner credentials from the NiffyInsure team. You will receive a `client_id` and `client_secret`.
+2. Store credentials in environment variables — never commit them to source control:
+
+```bash
+export NIFFY_API_URL="https://api.niffyinsure.example"
+export NIFFY_CLIENT_ID="your-client-id"
+export NIFFY_CLIENT_SECRET="your-client-secret"
+```
+
+3. Exchange your credentials for a short-lived bearer token:
+
+```bash
+curl -X POST "$NIFFY_API_URL/auth/token" \
+  -H "Content-Type: application/json" \
+  -d '{"client_id":"'"$NIFFY_CLIENT_ID"'","client_secret":"'"$NIFFY_CLIENT_SECRET"'"}'
+```
+
+Response:
+
+```json
+{
+  "access_token": "eyJhbGciOi...",
+  "token_type": "Bearer",
+  "expires_in": 3600
+}
+```
+
+Send the token on every request as `Authorization: Bearer <access_token>`. Refresh it before `expires_in` elapses.
+
+### 9.2 REST API integration
+
+1. **Discover endpoints.** The OpenAPI spec is served at `$NIFFY_API_URL/api` (Swagger UI) and `$NIFFY_API_URL/openapi.json`.
+2. **Create a policy.** Example request:
+
+```bash
+curl -X POST "$NIFFY_API_URL/policies" \
+  -H "Authorization: Bearer $ACCESS_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"holder":"GABC...","coverage":"standard","premium":"100"}'
+```
+
+Example response (`201 Created`):
+
+```json
+{
+  "id": "pol_123",
+  "holder": "GABC...",
+  "coverage": "standard",
+  "premium": "100",
+  "status": "active",
+  "createdAt": "2024-01-01T00:00:00.000Z"
+}
+```
+
+3. **Fetch a policy.** `GET $NIFFY_API_URL/policies/pol_123` returns the same shape.
+4. **List policies.** `GET $NIFFY_API_URL/policies?limit=20&cursor=...` returns `{ "items": [...], "nextCursor": "..." }`.
+
+### 9.3 GraphQL API integration
+
+1. **Endpoint.** Send `POST` requests to `$NIFFY_API_URL/graphql` with `Content-Type: application/json` and the same `Authorization` header.
+2. **Query example:**
+
+```bash
+curl -X POST "$NIFFY_API_URL/graphql" \
+  -H "Authorization: Bearer $ACCESS_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"query":"query { policy(id: \"pol_123\") { id holder status } }"}'
+```
+
+Response:
+
+```json
+{
+  "data": {
+    "policy": { "id": "pol_123", "holder": "GABC...", "status": "active" }
+  }
+}
+```
+
+3. **Mutation example:**
+
+```graphql
+mutation CreatePolicy($input: CreatePolicyInput!) {
+  createPolicy(input: $input) { id status }
+}
+```
+
+Pass variables in the request body under `"variables"`.
+
+### 9.4 Error handling
+
+- **REST:** Non-2xx responses return `{ "statusCode": 400, "message": "...", "error": "Bad Request" }`. Retry `429` and `5xx` responses with exponential backoff; do not retry `4xx` validation errors.
+- **GraphQL:** Errors are returned in the top-level `errors` array alongside `data`:
+
+```json
+{
+  "data": null,
+  "errors": [{ "message": "Policy not found", "extensions": { "code": "NOT_FOUND" } }]
+}
+```
+
+- **Auth failures (`401`):** Refresh the bearer token and retry once. If it still fails, re-check your credentials.
+- **Rate limits (`429`):** Respect the `Retry-After` header before retrying.
+- Log the request ID from response headers when contacting support.
