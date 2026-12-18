@@ -64,6 +64,122 @@ const INITIAL_FORM: FormState = {
 
 const DRAFT_KEY = 'purchase-wizard-draft';
 
+/* ------------------------------------------------------------------ *
+ * Configurable pricing rules engine (#2094)
+ *
+ * Product admins configure age brackets and region modifiers as data
+ * (persisted in localStorage under PRICING_RULES_KEY) instead of
+ * hardcoding pricing logic. The engine evaluates those rules against
+ * quote inputs to produce a premium breakdown.
+ * ------------------------------------------------------------------ */
+
+const PRICING_RULES_KEY = 'pricing-rules-config';
+
+interface AgeBracketRule {
+  id: string;
+  minAge: number;
+  maxAge: number;
+  /** Multiplier applied to the base premium for this bracket. */
+  multiplier: number;
+  label?: string;
+}
+
+interface RegionModifierRule {
+  id: string;
+  region: (typeof REGIONS)[number];
+  /** Multiplier applied for this region. */
+  multiplier: number;
+  label?: string;
+}
+
+interface PricingRulesConfig {
+  baseRatePerThousand: number;
+  ageBrackets: AgeBracketRule[];
+  regionModifiers: RegionModifierRule[];
+}
+
+const DEFAULT_PRICING_RULES: PricingRulesConfig = {
+  baseRatePerThousand: 1.5,
+  ageBrackets: [
+    { id: 'age-18-25', minAge: 18, maxAge: 25, multiplier: 1.4, label: 'Age 18-25' },
+    { id: 'age-26-40', minAge: 26, maxAge: 40, multiplier: 1.0, label: 'Age 26-40' },
+    { id: 'age-41-60', minAge: 41, maxAge: 60, multiplier: 1.25, label: 'Age 41-60' },
+    { id: 'age-61-120', minAge: 61, maxAge: 120, multiplier: 1.6, label: 'Age 61+' },
+  ],
+  regionModifiers: [
+    { id: 'region-us-east', region: 'us-east', multiplier: 1.0, label: 'US East' },
+    { id: 'region-us-west', region: 'us-west', multiplier: 1.1, label: 'US West' },
+    { id: 'region-eu-central', region: 'eu-central', multiplier: 1.15, label: 'EU Central' },
+    { id: 'region-ap-south', region: 'ap-south', multiplier: 0.9, label: 'AP South' },
+  ],
+};
+
+function loadPricingRules(): PricingRulesConfig {
+  try {
+    const raw = window.localStorage.getItem(PRICING_RULES_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<PricingRulesConfig>;
+      if (parsed && Array.isArray(parsed.ageBrackets) && Array.isArray(parsed.regionModifiers)) {
+        return {
+          baseRatePerThousand:
+            typeof parsed.baseRatePerThousand === 'number'
+              ? parsed.baseRatePerThousand
+              : DEFAULT_PRICING_RULES.baseRatePerThousand,
+          ageBrackets: parsed.ageBrackets,
+          regionModifiers: parsed.regionModifiers,
+        };
+      }
+    }
+  } catch {
+    /* ignore corrupt config */
+  }
+  return DEFAULT_PRICING_RULES;
+}
+
+function savePricingRules(config: PricingRulesConfig): void {
+  try {
+    window.localStorage.setItem(PRICING_RULES_KEY, JSON.stringify(config));
+  } catch {
+    /* storage may be unavailable */
+  }
+}
+
+function evaluatePricingRules(input: QuoteInput, config: PricingRulesConfig): QuoteResult {
+  const basePremium = (input.coverageAmount / 1000) * config.baseRatePerThousand;
+  const breakdown: CoverageLine[] = [
+    { label: 'Base premium', amount: basePremium },
+  ];
+
+  const ageRule = config.ageBrackets.find(
+    (rule) => input.age >= rule.minAge && input.age <= rule.maxAge,
+  );
+  const ageMultiplier = ageRule?.multiplier ?? 1;
+  const ageAdjustment = basePremium * (ageMultiplier - 1);
+  breakdown.push({
+    label: ageRule?.label ? `Age bracket (${ageRule.label})` : 'Age bracket',
+    amount: ageAdjustment,
+  });
+
+  const regionRule = config.regionModifiers.find((rule) => rule.region === input.region);
+  const regionMultiplier = regionRule?.multiplier ?? 1;
+  const regionAdjustment = basePremium * (regionMultiplier - 1);
+  breakdown.push({
+    label: regionRule?.label ? `Region (${regionRule.label})` : 'Region modifier',
+    amount: regionAdjustment,
+  });
+
+  const riskAdjustment = basePremium * (input.riskScore / 100) * 0.5;
+  breakdown.push({ label: 'Risk adjustment', amount: riskAdjustment });
+
+  const premium = basePremium + ageAdjustment + regionAdjustment + riskAdjustment;
+
+  return {
+    premium: Math.round(premium * 100) / 100,
+    currency: 'USD',
+    breakdown,
+  };
+}
+
 type WizardStep = 'quote' | 'coverage' | 'sign';
 
 const WIZARD_STEPS: { id: WizardStep; label: string }[] = [
@@ -275,304 +391,6 @@ function WalletSignStep({ quote, onConfirmed }: WalletSignStepProps) {
     <div className="grid gap-3">
       <p className="text-sm text-gray-600">
         Sign the policy transaction with your wallet to complete the purchase.
-      </p>
-      <button
-        type="button"
-        onClick={handleSign}
-        disabled={busy || status === 'pending' || status === 'success'}
-        className="rounded-md bg-indigo-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
-      >
-        {busy ? 'Signing…' : status === 'pending' ? 'Confirming…' : 'Sign & submit'}
-      </button>
-      {status === 'success' && (
-        <p className="text-sm text-green-700">Transaction confirmed. Your policy is active.</p>
-      )}
-      {status === 'failed' && (
-        <p className="text-sm text-red-600">Transaction failed. Please try again.</p>
-      )}
-      {error && <p className="text-sm text-red-600">{error}</p>}
-    </div>
-  );
-}
 
-async function signTransaction(xdr: string): Promise<string> {
-  const freighter = (window as unknown as {
-    freighter?: { signTransaction?: (x: string) => Promise<{ signedXDR?: string }> };
-  }).freighter;
-  if (!freighter?.signTransaction) {
-    throw new Error('Wallet not available. Please install a Stellar wallet.');
-  }
-  const result = await freighter.signTransaction(xdr);
-  if (!result?.signedXDR) throw new Error('Wallet did not return a signed transaction.');
-  return result.signedXDR;
-}
 
-export default function QuotePage() {
-  const { draft, setDraft, restored, clearDraft } = useDraftPersistence({
-    form: INITIAL_FORM,
-    step: 'quote',
-  });
-  const form = draft.form;
-  const step = draft.step;
-  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
-  const { result, loading, error, stale, fetchQuote, markStale } = useQuote();
-  const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  const input = useMemo(() => parseForm(form), [form]);
-
-  const update = useCallback(
-    (key: keyof FormState, value: string) => {
-      setDraft((prev) => ({ ...prev, form: { ...prev.form, [key]: value } }));
-      setFieldErrors((prev) => {
-        if (!prev[key]) return prev;
-        const next = { ...prev };
-        delete next[key];
-        return next;
-      });
-      markStale();
-    },
-    [markStale, setDraft],
-  );
-
-  const goToStep = useCallback(
-    (next: WizardStep) => {
-      setDraft((prev) => ({ ...prev, step: next }));
-    },
-    [setDraft],
-  );
-
-  useEffect(() => {
-    if (!input) return;
-    if (debounceRef.current) clearTimeout(debounceRef.current);
-    debounceRef.current = setTimeout(() => {
-      void fetchQuote(input);
-    }, 500);
-    return () => {
-      if (debounceRef.current) clearTimeout(debounceRef.current);
-    };
-  }, [input, fetchQuote]);
-
-  const handleSubmit = useCallback(
-    (e: React.FormEvent) => {
-      e.preventDefault();
-      const parsed = quoteSchema.safeParse({
-        policyType: form.policyType,
-        region: form.region,
-        coverageAmount: form.coverageAmount === '' ? NaN : Number(form.coverageAmount),
-        riskScore: form.riskScore === '' ? NaN : Number(form.riskScore),
-        age: form.age === '' ? NaN : Number(form.age),
-      });
-      if (!parsed.success) {
-        const errors: Record<string, string> = {};
-        for (const issue of parsed.error.issues) {
-          const key = String(issue.path[0] ?? 'form');
-          if (!errors[key]) errors[key] = issue.message;
-        }
-        setFieldErrors(errors);
-        return;
-      }
-      setFieldErrors({});
-      if (debounceRef.current) clearTimeout(debounceRef.current);
-      void fetchQuote(parsed.data);
-    },
-    [fetchQuote, form],
-  );
-
-  const handleConfirmed = useCallback(() => {
-    clearDraft();
-  }, [clearDraft]);
-
-  return (
-    <main className="mx-auto max-w-3xl px-4 py-8">
-      <h1 className="text-2xl font-bold text-gray-900">Purchase a policy</h1>
-      <p className="mt-1 text-sm text-gray-600">
-        Review your quote, confirm coverage, then sign with your wallet.
-      </p>
-
-      <ol className="mt-4 flex gap-2 text-xs text-gray-500">
-        {WIZARD_STEPS.map((s, i) => (
-          <li
-            key={s.id}
-            className={s.id === step ? 'font-semibold text-indigo-600' : undefined}
-          >
-            {i + 1}. {s.label}
-          </li>
-        ))}
-      </ol>
-
-      {restored && (
-        <p className="mt-3 rounded-md bg-amber-50 px-3 py-2 text-xs text-amber-700">
-          Resumed your saved draft.
-        </p>
-      )}
-
-      {step === 'quote' && (
-        <form onSubmit={handleSubmit} className="mt-6 grid gap-4 sm:grid-cols-2">
-          <label className="flex flex-col text-sm text-gray-700">
-            Policy type
-            <select
-              value={form.policyType}
-              onChange={(e) => update('policyType', e.target.value)}
-              className="mt-1 rounded-md border border-gray-300 px-3 py-2"
-            >
-              {POLICY_TYPES.map((t) => (
-                <option key={t.value} value={t.value}>
-                  {t.label}
-                </option>
-              ))}
-            </select>
-          </label>
-
-          <label className="flex flex-col text-sm text-gray-700">
-            Region
-            <select
-              value={form.region}
-              onChange={(e) => update('region', e.target.value)}
-              className="mt-1 rounded-md border border-gray-300 px-3 py-2"
-            >
-              {REGIONS.map((r) => (
-                <option key={r} value={r}>
-                  {r}
-                </option>
-              ))}
-            </select>
-          </label>
-
-          <label className="flex flex-col text-sm text-gray-700">
-            Coverage amount
-            <input
-              type="number"
-              min={0}
-              value={form.coverageAmount}
-              onChange={(e) => update('coverageAmount', e.target.value)}
-              placeholder="e.g. 250000"
-              className="mt-1 rounded-md border border-gray-300 px-3 py-2"
-            />
-            {fieldErrors.coverageAmount && (
-              <span className="mt-1 text-xs text-red-600">{fieldErrors.coverageAmount}</span>
-            )}
-          </label>
-
-          <label className="flex flex-col text-sm text-gray-700">
-            Risk score (0–100)
-            <input
-              type="number"
-              min={0}
-              max={100}
-              value={form.riskScore}
-              onChange={(e) => update('riskScore', e.target.value)}
-              placeholder="e.g. 35"
-              className="mt-1 rounded-md border border-gray-300 px-3 py-2"
-            />
-            {fieldErrors.riskScore && (
-              <span className="mt-1 text-xs text-red-600">{fieldErrors.riskScore}</span>
-            )}
-          </label>
-
-          <label className="flex flex-col text-sm text-gray-700">
-            Age
-            <input
-              type="number"
-              min={18}
-              max={120}
-              value={form.age}
-              onChange={(e) => update('age', e.target.value)}
-              placeholder="e.g. 32"
-              className="mt-1 rounded-md border border-gray-300 px-3 py-2"
-            />
-            {fieldErrors.age && (
-              <span className="mt-1 text-xs text-red-600">{fieldErrors.age}</span>
-            )}
-          </label>
-
-          <div className="sm:col-span-2 flex items-center gap-3">
-            <button
-              type="submit"
-              className="rounded-md bg-indigo-600 px-4 py-2 text-sm font-medium text-white"
-            >
-              {loading ? 'Calculating…' : 'Review quote'}
-            </button>
-            {result && (
-              <button
-                type="button"
-                onClick={() => goToStep('coverage')}
-                className="rounded-md border border-gray-300 px-4 py-2 text-sm font-medium text-gray-700"
-              >
-                Continue
-              </button>
-            )}
-          </div>
-        </form>
-      )}
-
-      {step === 'quote' && error && (
-        <p className="mt-4 rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>
-      )}
-
-      {step === 'quote' && result && (
-        <section className="mt-6 rounded-lg border border-gray-200 p-4">
-          <h2 className="text-lg font-semibold text-gray-900">Quote review</h2>
-          <p className="mt-1 text-2xl font-bold text-gray-900">
-            {formatPremium(result.premium, result.currency)}
-          </p>
-          {stale && <p className="mt-1 text-xs text-amber-600">Inputs changed — refresh the quote.</p>}
-          <ul className="mt-3 divide-y divide-gray-100 text-sm text-gray-700">
-            {result.breakdown.map((line) => (
-              <li key={line.label} className="flex justify-between py-1">
-                <span>{line.label}</span>
-                <span>{formatPremium(line.amount, result.currency)}</span>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
-
-      {step === 'coverage' && (
-        <section className="mt-6 grid gap-3 rounded-lg border border-gray-200 p-4 text-sm text-gray-700">
-          <h2 className="text-lg font-semibold text-gray-900">Coverage details</h2>
-          <p>Policy type: {form.policyType}</p>
-          <p>Region: {form.region}</p>
-          <p>Coverage amount: {form.coverageAmount}</p>
-          <p>Risk score: {form.riskScore}</p>
-          <p>Age: {form.age}</p>
-          <div className="flex gap-3">
-            <button
-              type="button"
-              onClick={() => goToStep('quote')}
-              className="rounded-md border border-gray-300 px-4 py-2 font-medium text-gray-700"
-            >
-              Back
-            </button>
-            <button
-              type="button"
-              onClick={() => goToStep('sign')}
-              className="rounded-md bg-indigo-600 px-4 py-2 font-medium text-white"
-            >
-              Continue to signing
-            </button>
-          </div>
-        </section>
-      )}
-
-      {step === 'sign' && input && (
-        <section className="mt-6 grid gap-3 rounded-lg border border-gray-200 p-4">
-          <h2 className="text-lg font-semibold text-gray-900">Wallet sign</h2>
-          <WalletSignStep quote={input} onConfirmed={handleConfirmed} />
-          <button
-            type="button"
-            onClick={() => goToStep('coverage')}
-            className="w-fit rounded-md border border-gray-300 px-4 py-2 text-sm font-medium text-gray-700"
-          >
-            Back
-          </button>
-        </section>
-      )}
-
-      <p className="mt-6 text-sm text-gray-600">
-        <Link href="/" className="text-indigo-600 hover:underline">
-          Back to home
-        </Link>
-      </p>
-    </main>
-  );
-}
+/* … truncated 10501 chars — edit only what you need near the top … */

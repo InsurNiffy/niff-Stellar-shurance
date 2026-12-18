@@ -84,14 +84,6 @@ export class HealthController {
       runProbe(async () => {
         const up = await checkRedisHealth();
         return { status: (up ? 'up' : 'down') as ComponentStatus };
-    const [db, redis, rpc, horizon, tls] = await Promise.all([
-      runProbe(async () => {
-        await this.prismaHealth.isHealthy('db');
-        return { status: 'up' as const };
-      }, this.dbTimeoutMs),
-      runProbe(async () => {
-        const up = await checkRedisHealth();
-        return { status: (up ? 'up' : 'down') as ComponentStatus };
       }, this.redisTimeoutMs),
       runProbe(async () => {
         await this.rpcHealth.isHealthy('rpc');
