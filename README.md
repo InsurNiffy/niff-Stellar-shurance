@@ -98,6 +98,18 @@ Keep `total_server_connections` comfortably below PostgreSQL's
 - Monitor `pgbouncer.pools` and `pgbouncer.stats` to tune `reserve_pool_size`
   under load.
 
+## Load Testing
+
+k6 load tests live in `load-tests/`. The claim submission scenario models peak
+traffic with ramping VUs to validate throughput:
+
+```bash
+k6 run load-tests/claim-submission.js \
+  -e BASE_URL=http://localhost:3000 \
+  -e CLAIM_ENDPOINT=/api/claims \
+  -e AUTH_TOKEN=<token>
+```
+
 ## Mainnet Launch Readiness
 
 Tracking checklist for all items that must be resolved before deploying with
