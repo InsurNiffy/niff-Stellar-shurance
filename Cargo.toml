@@ -13,6 +13,11 @@ url = "2"
 
 [dev-dependencies]
 
+# Pin the Stellar SDK (soroban-sdk) to the latest stable release (issue #2063).
+# Workspace-level dependency so every contract member resolves the same version.
+[workspace.dependencies]
+soroban-sdk = "22.0.0"
+
 [profile.release]
 
 # Dependency vulnerability scanning (issue #2117).
