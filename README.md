@@ -1,65 +1,19 @@
-# Notifications
-
-## Batch digest notifications for low-priority updates
-
-Low-priority notification updates are no longer sent as individual emails. Instead, they are grouped into a single digest notification so recipients receive one consolidated message rather than many separate emails.
-
-### Digest frequency configuration
-
-The digest frequency is configurable and supports two modes:
-
-- `daily` — low-priority updates are batched and delivered once per day.
-- `weekly` — low-priority updates are batched and delivered once per week.
-
-Set the digest frequency to either `daily` or `weekly` to control how often low-priority updates are delivered.
-
-### Non-low-priority notifications
-
-Notifications that are not classified as low-priority continue to be delivered individually, preserving the existing notification behavior. Only low-priority updates are batched into digests.
-
-- Node.js `>=22` (see `.nvmrc`)
-- npm `>=10`
-
-## Local Development Seed Data
-
-Populate your local database with realistic sample users, policies, and claims
-(claims reference existing policies and users) for development and manual QA.
+Switch to production credentials and base URL, monitor your integration, and review the API changelog for breaking changes before upgrading.
 
 ```bash
-# From the repo root — seeds the local database only
-npm run seed:dev
+curl -X POST "https://api.example.com/graphql" \
+  -H "Authorization: Bearer <token>" \
+  -H "Content-Type: application/json" \
+  -d '{"query":"query { policies { id status } }"}'
 ```
 
-The seed script refuses to run when `NODE_ENV=production` or when the database
-URL points at a non-local host, so it cannot touch production data. It is
-idempotent: re-running it upserts the same sample records instead of
-duplicating them.
+### 5. Test in a non-production environment
 
-## Project Structure
+Validate your integration against a staging or sandbox environment before pointing at production. Confirm authentication, error handling, and pagination behavior.
 
-```
-frontend/src/
-├── app/          # Next.js App Router routes & layouts
-├── features/     # Feature modules: policies/, claims/, wallet/
-│   └── <feature>/{components,hooks,api}/
-├── components/ui/ # Shared primitive components (Shadcn-style)
-├── lib/          # Utilities, Stellar SDK wrappers, schemas
-└── styles/       # Global CSS and Tailwind theme tokens
-```
+### 6. Go live
 
-## Quality Gates
-
-```bash
-npm run lint        # ESLint (fails on warnings)
-npm run typecheck   # tsc --noEmit strict check
-npm run build       # Production build
-```
-
-CI runs all three sequentially on every push/PR to `main`.
-
-## Environment Variables
-
-Copy `frontend/.env.example` → `frontend/.env.local`.
+Switch to production credentials and base URL, monitor your integration for errors, and contact the maintainers if you encounter unexpected responses.
 
 - `NEXT_PUBLIC_*` variables are safe for the browser.
 - All other variables are **server-only** — never import them in Client Components.

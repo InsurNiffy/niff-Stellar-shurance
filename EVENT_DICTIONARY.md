@@ -234,3 +234,18 @@ Guidance:
   errors when contacting partner support.
 - Treat `401`/`403` as credential or permission issues and verify the API key
   and environment configuration before retrying.
+
+### 7. Handle events and webhooks
+
+1. Map contract events from the Event entries table above to your internal
+   state machine (for example, `PolicyIssued` -> active policy).
+2. Deduplicate events by their transaction hash and event index.
+3. Treat event delivery as at-least-once and make handlers idempotent.
+
+### 8. Test before going live
+
+1. Exercise the full policy -> claim -> payout flow against the sandbox
+   environment for both REST and GraphQL.
+2. Verify error handling for `400`, `401`, `403`, `404`, `429`, and `5xx`.
+3. Confirm token refresh, retry, and pagination behavior under load.
+4. Contact the partner onboarding team to promote credentials to production.
