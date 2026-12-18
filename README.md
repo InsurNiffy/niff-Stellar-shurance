@@ -151,3 +151,6 @@ for status, owners, and acceptance criteria. **Priority: Critical — Layer: All
 
 <!-- handsoff-issue-1796 -->
 - #1796: C-28 Contract — Appeal mechanism: open, vote, and finalize appeal round
+
+<!-- handsoff-issue-2102 -->
+- #2102: perf: cache policy list responses in Redis with 60s TTL
