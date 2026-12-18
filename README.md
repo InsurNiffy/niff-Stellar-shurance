@@ -171,3 +171,6 @@ for status, owners, and acceptance criteria. **Priority: Critical — Layer: All
 
 <!-- handsoff-issue-2037 -->
 - #2037: Chore — k6 load tests for claim submission endpoint (`load-tests/claim-submission.js`)
+
+<!-- handsoff-issue-2039 -->
+- #2039: bug: N+1 query on policy list with holder profile join
