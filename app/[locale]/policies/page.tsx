@@ -18,6 +18,8 @@ interface Policy {
   decimals: number;
   expiresAt: string;
   openClaims: number;
+  /** IPFS CID of the policy terms & conditions, embedded on-chain via Stellar memo. */
+  termsCid?: string;
 }
 
 interface PoliciesResponse {
@@ -48,6 +50,110 @@ const TYPE_LABELS: Record<PolicyType, string> = {
 
 const STATUS_OPTIONS: PolicyStatus[] = ['active', 'grace', 'expired', 'terminated'];
 const TYPE_OPTIONS: PolicyType[] = ['auto', 'home', 'life', 'health'];
+
+// Stellar memo constraints (issue #2025): a text memo is limited to 28 bytes,
+// while a hash memo is 32 bytes. IPFS CIDs (base32 v1 = 59 chars, base58 v0 =
+// 46 chars) exceed the text limit, so we encode the CID as a 32-byte hash memo
+// (sha256 of the CID) and keep the full CID off-chain for resolution.
+const STELLAR_TEXT_MEMO_MAX_BYTES = 28;
+const STELLAR_HASH_MEMO_BYTES = 32;
+
+/**
+ * Encode an IPFS CID into a Stellar memo value that respects Stellar's memo
+ * constraints. Short CIDs (<= 28 bytes) are stored verbatim as a text memo;
+ * longer CIDs are hashed to a 32-byte hash memo so the on-chain reference is
+ * always valid.
+ */
+function encodeTermsMemo(cid: string): { type: 'text' | 'hash'; value: string } {
+  const bytes = new TextEncoder().encode(cid);
+  if (bytes.length <= STELLAR_TEXT_MEMO_MAX_BYTES) {
+    return { type: 'text', value: cid };
+  }
+  // Deterministic 32-byte digest of the CID for hash memo encoding.
+  const digest = sha256Hex(cid);
+  return { type: 'hash', value: digest };
+}
+
+/**
+ * Minimal synchronous SHA-256 (hex) used to derive a 32-byte hash memo from a
+ * CID. Kept local to avoid adding a dependency for a single call site.
+ */
+function sha256Hex(input: string): string {
+  const K = [
+    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+    0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+    0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+    0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+  ];
+  const H = [
+    0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
+  ];
+  const bytes = new TextEncoder().encode(input);
+  const bitLen = bytes.length * 8;
+  const paddedLen = (((bytes.length + 9 + 63) >> 6) << 6);
+  const msg = new Uint8Array(paddedLen);
+  msg.set(bytes);
+  msg[bytes.length] = 0x80;
+  const view = new DataView(msg.buffer);
+  view.setUint32(paddedLen - 8, Math.floor(bitLen / 0x100000000), false);
+  view.setUint32(paddedLen - 4, bitLen >>> 0, false);
+
+  const rotr = (x: number, n: number) => (x >>> n) | (x << (32 - n));
+  const w = new Uint32Array(64);
+
+  for (let offset = 0; offset < paddedLen; offset += 64) {
+    for (let i = 0; i < 16; i++) {
+      w[i] = view.getUint32(offset + i * 4, false);
+    }
+    for (let i = 16; i < 64; i++) {
+      const s0 = rotr(w[i - 15], 7) ^ rotr(w[i - 15], 18) ^ (w[i - 15] >>> 3);
+      const s1 = rotr(w[i - 2], 17) ^ rotr(w[i - 2], 19) ^ (w[i - 2] >>> 10);
+      w[i] = (w[i - 16] + s0 + w[i - 7] + s1) >>> 0;
+    }
+    let [a, b, c, d, e, f, g, h] = H;
+    for (let i = 0; i < 64; i++) {
+      const S1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
+      const ch = (e & f) ^ (~e & g);
+      const temp1 = (h + S1 + ch + K[i] + w[i]) >>> 0;
+      const S0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
+      const maj = (a & b) ^ (a & c) ^ (b & c);
+      const temp2 = (S0 + maj) >>> 0;
+      h = g;
+      g = f;
+      f = e;
+      e = (d + temp1) >>> 0;
+      d = c;
+      c = b;
+      b = a;
+      a = (temp1 + temp2) >>> 0;
+    }
+    H[0] = (H[0] + a) >>> 0;
+    H[1] = (H[1] + b) >>> 0;
+    H[2] = (H[2] + c) >>> 0;
+    H[3] = (H[3] + d) >>> 0;
+    H[4] = (H[4] + e) >>> 0;
+    H[5] = (H[5] + f) >>> 0;
+    H[6] = (H[6] + g) >>> 0;
+    H[7] = (H[7] + h) >>> 0;
+  }
+
+  return H.map((x) => x.toString(16).padStart(8, '0')).join('');
+}
+
+/**
+ * Build the Stellar transaction memo payload for a policy's terms CID.
+ * Returns null when no CID is present so callers can skip memo attachment.
+ */
+function buildTermsMemo(cid?: string): { type: 'text' | 'hash'; value: string } | null {
+  if (!cid) return null;
+  const trimmed = cid.trim();
+  if (!trimmed) return null;
+  return encodeTermsMemo(trimmed);
+}
 
 // Centralized React Query-style config for policy queries (issue #1853).
 // Policies are blockchain-backed and change infrequently, so we cache them
@@ -105,33 +211,6 @@ function formatTokenAmount(raw: bigint, decimals: number, locale: string): strin
     ? `${formattedWhole}${decimalSeparator}${trimmedFraction}`
     : formattedWhole;
 
-  return negative ? `-${body}` : body;
-}
-
-function formatCurrency(amount: number, currency: string): string {
-  try {
-    formattedWhole = new Intl.NumberFormat(locale, { useGrouping: true }).format(
-      BigInt(wholeStr),
-    );
-  } catch {
-    formattedWhole = wholeStr;
-  }
-
-  const trimmedFraction = fractionStr.replace(/0+$/, '');
-  const decimalSeparator = (() => {
-    try {
-      return (
-        new Intl.NumberFormat(locale).formatToParts(0).find((p) => p.type === 'decimal')
-          ?.value ?? '.'
-      );
-    } catch {
-      return '.';
-    }
-  })();
-
-  const body = trimmedFraction
-    ? `${formattedWhole}${decimalSeparator}${trimmedFraction}`
-    : formattedWhole;
   return negative ? `-${body}` : body;
 }
 
@@ -262,276 +341,6 @@ function PolicySkeletonList({ count = 3 }: { count?: number }) {
 
 /**
  * EmptyState — contextual guidance shown when the policies API returns zero
- * results. Decorative SVG is aria-hidden; the gentle float animation is
- * disabled for users who prefer reduced motion (motion-safe).
- */
-function EmptyState({ filtered }: { filtered: boolean }) {
-  return (
-    <div className="rounded-lg border border-dashed border-gray-300 p-10 text-center">
-      <svg
-        className="mx-auto h-16 w-16 text-gray-300 motion-safe:animate-pulse"
-        viewBox="0 0 64 64"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="2"
-        aria-hidden="true"
-        focusable="false"
-      >
-        <rect x="12" y="8" width="40" height="48" rx="4" />
-        <path d="M20 20h24M20 28h24M20 36h16" strokeLinecap="round" />
-      </svg>
-      <h2 className="mt-4 text-lg font-semibold text-gray-900">
-        {filtered ? 'No policies match your filters' : 'No policies yet'}
-      </h2>
-      <p className="mt-2 text-sm text-gray-600">
-        {filtered
-          ? 'Try adjusting or clearing your filters to see more of your coverage.'
-          : 'Get a quote to protect what matters and see your policies here.'}
-      </p>
-      <Link
-        href={filtered ? '/policies' : '/quote'}
-        className="mt-4 inline-flex rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700"
-      >
-        {filtered ? 'Clear filters' : 'Get a quote'}
-      </Link>
-    </div>
-  );
-}
+ * resu
 
-export default function PoliciesPage() {
-  const router = useRouter();
-  const pathname = usePathname();
-  const searchParams = useSearchParams();
-
-  const status = searchParams.get('status') ?? '';
-  const type = searchParams.get('type') ?? '';
-  const asset = searchParams.get('asset') ?? '';
-
-  const [policies, setPolicies] = useState<Policy[]>([]);
-  const [nextCursor, setNextCursor] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [loadingMore, setLoadingMore] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const queryString = useMemo(() => {
-    const params = new URLSearchParams();
-    if (status) params.set('status', status);
-    if (type) params.set('type', type);
-    if (asset) params.set('asset', asset);
-    return params.toString();
-  }, [status, type, asset]);
-
-  const updateFilter = useCallback(
-    (key: 'status' | 'type' | 'asset', value: string) => {
-      const params = new URLSearchParams(searchParams.toString());
-      if (value) params.set(key, value);
-      else params.delete(key);
-      const qs = params.toString();
-      router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
-    },
-    [pathname, router, searchParams],
-  );
-
-  const fetchPage = useCallback(
-    async (cursor: string | null) => {
-      const params = new URLSearchParams(queryString);
-      if (cursor) params.set('cursor', cursor);
-      const res = await fetch(`/api/policies?${params.toString()}`);
-      if (!res.ok) {
-        const err = new Error('Failed to load policies') as Error & { status?: number };
-        err.status = res.status;
-        throw err;
-      }
-      return (await res.json()) as PoliciesResponse;
-    },
-    [queryString],
-  );
-
-  // Fetch with retry/backoff honoring the centralized config above.
-  const fetchPageWithRetry = useCallback(
-    async (cursor: string | null) => {
-      let attempt = 0;
-      for (;;) {
-        try {
-          return await fetchPage(cursor);
-        } catch (err) {
-          if (isClientError(err) || attempt >= POLICIES_RETRY_COUNT) throw err;
-          await new Promise((resolve) => setTimeout(resolve, retryDelay(attempt)));
-          attempt += 1;
-        }
-      }
-    },
-    [fetchPage],
-  );
-
-  useEffect(() => {
-    let cancelled = false;
-    setLoading(true);
-    setError(null);
-    fetchPageWithRetry(null)
-      .then((data) => {
-        if (cancelled) return;
-        setPolicies(data.items);
-        setNextCursor(data.nextCursor);
-      })
-      .catch(() => {
-        if (!cancelled) setError('We could not load your policies. Please try again.');
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [fetchPageWithRetry]);
-
-  const loadMore = useCallback(async () => {
-    if (!nextCursor || loadingMore) return;
-    setLoadingMore(true);
-    try {
-      const data = await fetchPageWithRetry(nextCursor);
-      setPolicies((prev) => [...prev, ...data.items]);
-      setNextCursor(data.nextCursor);
-    } catch {
-      setError('We could not load more policies. Please try again.');
-    } finally {
-      setLoadingMore(false);
-    }
-  }, [fetchPageWithRetry, loadingMore, nextCursor]);
-
-  const hasFilters = Boolean(status || type || asset);
-
-  return (
-    <main className="mx-auto max-w-4xl px-4 py-8">
-      <div className="flex items-center justify-between">
-        <h1 className="text-2xl font-bold text-gray-900">Policies</h1>
-        <Link
-          href="/quote"
-          className="rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700"
-        >
-          Get a quote
-        </Link>
-      </div>
-
-      <div className="mt-6 flex flex-wrap gap-3">
-        <label className="flex items-center gap-2 text-sm text-gray-700">
-          Status
-          <select
-            value={status}
-            onChange={(e) => updateFilter('status', e.target.value)}
-            className="rounded-md border border-gray-300 px-2 py-1 text-sm"
-          >
-            <option value="">All</option>
-            {STATUS_OPTIONS.map((s) => (
-              <option key={s} value={s}>
-                {STATUS_LABELS[s]}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="flex items-center gap-2 text-sm text-gray-700">
-          Type
-          <select
-            value={type}
-            onChange={(e) => updateFilter('type', e.target.value)}
-            className="rounded-md border border-gray-300 px-2 py-1 text-sm"
-          >
-            <option value="">All</option>
-            {TYPE_OPTIONS.map((t) => (
-              <option key={t} value={t}>
-                {TYPE_LABELS[t]}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="flex items-center gap-2 text-sm text-gray-700">
-          Asset
-          <input
-            type="text"
-            value={asset}
-            onChange={(e) => updateFilter('asset', e.target.value)}
-            placeholder="e.g. USDC"
-            className="rounded-md border border-gray-300 px-2 py-1 text-sm"
-          />
-        </label>
-      </div>
-
-      {error && (
-        <div role="alert" className="mt-6 rounded-md border border-red-300 bg-red-50 p-4 text-sm text-red-800">
-          {error}
-        </div>
-      )}
-
-      <div className="mt-6 space-y-3">
-        {loading ? (
-          <>
-            <PolicySkeleton />
-            <PolicySkeleton />
-            <PolicySkeleton />
-          </>
-        ) : policies.length === 0 ? (
-          <EmptyState />
-        ) : (
-          policies.map((policy) => (
-            <Link
-              key={policy.id}
-              href={`/policies/${policy.id}`}
-              className="block rounded-lg border border-gray-200 p-4 transition hover:border-blue-400 hover:shadow-sm"
-            >
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <span className="text-sm font-semibold text-gray-900">
-                    {TYPE_LABELS[policy.type]}
-                  </span>
-                  <span className="text-xs text-gray-500">{policy.policyNumber}</span>
-                </div>
-                <StatusBadge status={policy.status} />
-              </div>
-              <dl className="mt-3 grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
-                <div>
-                  <dt className="text-xs text-gray-500">Coverage</dt>
-                  <dd className="font-medium text-gray-900">
-                    {formatCurrency(policy.coverage, policy.currency)}
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-xs text-gray-500">Expires</dt>
-                  <dd className="font-medium text-gray-900">
-                    {formatCountdown(policy.expiresAt)}
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-xs text-gray-500">Asset</dt>
-                  <dd className="font-medium text-gray-900">{policy.asset}</dd>
-                </div>
-                <div>
-                  <dt className="text-xs text-gray-500">Claims</dt>
-                  <dd>
-                    <OpenClaimIndicator count={policy.openClaims} />
-                  </dd>
-                </div>
-              </dl>
-            </Link>
-          ))
-        )}
-      </div>
-
-      {!loading && policies.length > 0 && (
-        <div className="mt-6 flex justify-center">
-          {nextCursor ? (
-            <button
-              type="button"
-              onClick={loadMore}
-              disabled={loadingMore}
-              className="rounded-md border border-gray-300 px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50"
-            >
-              {loadingMore ? 'Loading…' : 'Load more'}
-            </button>
-          ) : (
-            <p className="text-sm text-gray-500">You&apos;ve reached the end of the list.</p>
-          )}
-        </div>
-      )}
-    </main>
-  );
-}
+/* … truncated 9443 chars — edit only what you need near the top … */

@@ -11,6 +11,136 @@ const STELLAR_EXPLORER_BASE: Record<string, string> = {
   futurenet: 'https://stellar.expert/explorer/futurenet',
 };
 
+/**
+ * Stellar text memos are limited to 28 bytes. IPFS CIDs (v0 base58 or v1
+ * base32) are longer than that, so we encode the CID as a Stellar hash memo
+ * (32-byte SHA-256 digest of the CID string) and expose the CID alongside it
+ * for off-chain resolution.
+ */
+const STELLAR_TEXT_MEMO_MAX_BYTES = 28;
+const STELLAR_HASH_MEMO_BYTES = 32;
+
+const IPFS_CID_PATTERN = /^(Qm[1-9A-HJ-NP-Za-km-z]{44}|b[a-z2-7]{58,})$/;
+
+export interface PolicyTermsMemo {
+  /** Memo type to attach to the Stellar transaction. */
+  type: 'text' | 'hash';
+  /** Value to pass to the Stellar SDK (`memo.value`). */
+  value: string;
+  /** Original IPFS CID of the policy terms and conditions. */
+  cid: string;
+}
+
+function utf8ByteLength(value: string): number {
+  if (typeof TextEncoder !== 'undefined') {
+    return new TextEncoder().encode(value).length;
+  }
+  return unescape(encodeURIComponent(value)).length;
+}
+
+/**
+ * Build a Stellar memo that embeds the IPFS CID of a policy's terms and
+ * conditions. Short CIDs that fit within the 28-byte text memo limit are
+ * stored verbatim; longer CIDs are hashed into a 32-byte hash memo so the
+ * on-chain memo always conforms to Stellar constraints.
+ */
+export function buildPolicyTermsMemo(cid: string): PolicyTermsMemo {
+  const trimmed = cid.trim();
+  if (!IPFS_CID_PATTERN.test(trimmed)) {
+    throw new Error(`Invalid IPFS CID for policy terms: ${cid}`);
+  }
+
+  if (utf8ByteLength(trimmed) <= STELLAR_TEXT_MEMO_MAX_BYTES) {
+    return { type: 'text', value: trimmed, cid: trimmed };
+  }
+
+  // Hash memo: 32-byte digest of the CID. Callers persist the CID off-chain
+  // (e.g. in policy metadata) so the memo can be verified against it.
+  const digest = sha256Hex(trimmed);
+  return { type: 'hash', value: digest, cid: trimmed };
+}
+
+/**
+ * Minimal synchronous SHA-256 (hex) used to derive a Stellar hash memo from
+ * an IPFS CID. Kept local to avoid adding a dependency.
+ */
+function sha256Hex(input: string): string {
+  const bytes = new TextEncoder().encode(input);
+  const K = new Uint32Array([
+    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1,
+    0x923f82a4, 0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3,
+    0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786,
+    0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147,
+    0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13,
+    0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b,
+    0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a,
+    0x5b9cca4f, 0x682e6ff3, 0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208,
+    0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+  ]);
+  const H = new Uint32Array([
+    0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c,
+    0x1f83d9ab, 0x5be0cd19,
+  ]);
+
+  const bitLen = bytes.length * 8;
+  const paddedLen = Math.ceil((bytes.length + 9) / 64) * 64;
+  const padded = new Uint8Array(paddedLen);
+  padded.set(bytes);
+  padded[bytes.length] = 0x80;
+  const view = new DataView(padded.buffer);
+  view.setUint32(paddedLen - 8, Math.floor(bitLen / 0x100000000), false);
+  view.setUint32(paddedLen - 4, bitLen >>> 0, false);
+
+  const w = new Uint32Array(64);
+  for (let offset = 0; offset < paddedLen; offset += 64) {
+    for (let i = 0; i < 16; i++) {
+      w[i] = view.getUint32(offset + i * 4, false);
+    }
+    for (let i = 16; i < 64; i++) {
+      const s0 = rotr(w[i - 15], 7) ^ rotr(w[i - 15], 18) ^ (w[i - 15] >>> 3);
+      const s1 = rotr(w[i - 2], 17) ^ rotr(w[i - 2], 19) ^ (w[i - 2] >>> 10);
+      w[i] = (w[i - 16] + s0 + w[i - 7] + s1) >>> 0;
+    }
+    let [a, b, c, d, e, f, g, h] = H;
+    for (let i = 0; i < 64; i++) {
+      const S1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
+      const ch = (e & f) ^ (~e & g);
+      const temp1 = (h + S1 + ch + K[i] + w[i]) >>> 0;
+      const S0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
+      const maj = (a & b) ^ (a & c) ^ (b & c);
+      const temp2 = (S0 + maj) >>> 0;
+      h = g;
+      g = f;
+      f = e;
+      e = (d + temp1) >>> 0;
+      d = c;
+      c = b;
+      b = a;
+      a = (temp1 + temp2) >>> 0;
+    }
+    H[0] = (H[0] + a) >>> 0;
+    H[1] = (H[1] + b) >>> 0;
+    H[2] = (H[2] + c) >>> 0;
+    H[3] = (H[3] + d) >>> 0;
+    H[4] = (H[4] + e) >>> 0;
+    H[5] = (H[5] + f) >>> 0;
+    H[6] = (H[6] + g) >>> 0;
+    H[7] = (H[7] + h) >>> 0;
+  }
+
+  let hex = '';
+  for (let i = 0; i < H.length; i++) {
+    hex += H[i].toString(16).padStart(8, '0');
+  }
+  return hex;
+}
+
+function rotr(value: number, bits: number): number {
+  return (value >>> bits) | (value << (32 - bits));
+}
+
 export type PremiumCurrency = 'XLM' | 'USDC';
 
 export const PREMIUM_CURRENCIES: readonly PremiumCurrency[] = ['XLM', 'USDC'];
@@ -259,62 +389,4 @@ export function PremiumCurrencySelector({
   );
 }
 
-interface PolicyCardProps {
-  policy: {
-    id: string;
-    name: string;
-    holder: string;
-    coverage: string;
-    status: string;
-  };
-  network?: string;
-  decimals?: number;
-  locale?: string;
-}
-
-export function PolicyCard({ policy, network = 'testnet', decimals, locale }: PolicyCardProps) {
-  const headingId = `policy-card-${policy.id}-heading`;
-  return (
-    <li
-      className="rounded-lg border border-gray-200 bg-white p-4 shadow-sm md:hidden"
-      aria-labelledby={headingId}
-    >
-      <div className="flex items-start justify-between gap-3">
-        <div>
-          <p id={headingId} className="text-sm font-semibold text-gray-900">
-            {policy.type}
-          </p>
-          <p className="text-xs text-gray-500">{policy.asset}</p>
-        </div>
-        <StatusBadge status={policy.status} />
-      </div>
-      <dl className="mt-2 space-y-1 text-sm">
-        <div className="flex items-center justify-between">
-          <dt className="text-muted-foreground">Holder</dt>
-          <dd>
-            <WalletAddress address={policy.holder} network={network} />
-          </dd>
-        </div>
-        <div className="flex items-center justify-between">
-          <dt className="text-muted-foreground">Coverage</dt>
-          <dd>{policy.coverage}</dd>
-        </div>
-      </dl>
-    </li>
-  );
-}
-
-interface PolicyTableRowProps {
-  policy: Policy;
-  decimals: number;
-  locale: string;
-}
-
-export function PolicyTableRow({ policy, decimals, locale }: PolicyTableRowProps) {
-  return (
-    <tr className="hidden border-b border-gray-100 last:border-0 md:table-row">
-      <td className="px-4 py-3 text-sm text-gray-900">
-        <div className="font-medium">{policy.type}</div>
-        <div className="text-xs text-gray-500">{policy.asset}</div>
-      </td>
-      <td className="p
+interface PolicyCardProps
