@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { Copy, Check, ExternalLink, History } from 'lucide-react';
+import { Copy, Check, ExternalLink, History, Tag, X, Plus } from 'lucide-react';
 import type { Policy, PolicyStatus } from './types';
 
 const STELLAR_EXPLORER_BASE: Record<string, string> = {
@@ -19,6 +19,108 @@ const PREMIUM_CURRENCY_LABELS: Record<PremiumCurrency, string> = {
   XLM: 'XLM (Stellar Lumens)',
   USDC: 'USDC (USD Coin)',
 };
+
+/**
+ * Admin-configurable pricing rules for a product.
+ * Rules are data-driven so product admins can adjust pricing without code changes.
+ * When no rules are configured, the base premium is returned unchanged.
+ */
+export interface AgeBracketRule {
+  /** Inclusive minimum age. */
+  minAge: number;
+  /** Inclusive maximum age. */
+  maxAge: number;
+  /** Multiplier applied to the base premium (e.g. 1.2 = +20%). */
+  multiplier: number;
+}
+
+export interface RegionModifierRule {
+  /** Region code (e.g. 'US', 'EU', 'APAC'). */
+  region: string;
+  /** Multiplier applied to the base premium (e.g. 0.9 = -10%). */
+  multiplier: number;
+}
+
+export interface PricingRulesConfig {
+  ageBrackets?: AgeBracketRule[];
+  regionModifiers?: RegionModifierRule[];
+}
+
+/**
+ * Compute the effective premium for a product given admin-configured pricing rules.
+ * Applies the matching age bracket multiplier and region modifier multiplier.
+ * Returns the base premium unchanged when no rules match or none are configured.
+ */
+export function computeEffectivePremium(
+  basePremium: bigint,
+  config: PricingRulesConfig | undefined,
+  context: { age?: number; region?: string },
+): bigint {
+  if (!config) return basePremium;
+
+  let multiplier = 1;
+
+  if (context.age !== undefined && config.ageBrackets) {
+    const bracket = config.ageBrackets.find(
+      (rule) => context.age! >= rule.minAge && context.age! <= rule.maxAge,
+    );
+    if (bracket) multiplier *= bracket.multiplier;
+  }
+
+  if (context.region && config.regionModifiers) {
+    const modifier = config.regionModifiers.find(
+      (rule) => rule.region === context.region,
+    );
+    if (modifier) multiplier *= modifier.multiplier;
+  }
+
+  if (multiplier === 1) return basePremium;
+
+  // Use integer math on minor units to avoid floating-point drift.
+  const scaled = Math.round(multiplier * 1_000_000);
+  return (basePremium * BigInt(scaled)) / 1_000_000n;
+}
+
+/**
+ * Normalize a raw label string into a canonical tag value.
+ * Labels are trimmed, lowercased, and internal whitespace collapsed to hyphens
+ * so admins can filter consistently regardless of input casing.
+ */
+export function normalizePolicyLabel(label: string): string {
+  return label.trim().toLowerCase().replace(/\s+/g, '-');
+}
+
+/**
+ * Return a new label list with the given label added (deduplicated).
+ */
+export function addPolicyLabel(labels: string[] | undefined, label: string): string[] {
+  const normalized = normalizePolicyLabel(label);
+  const existing = labels ?? [];
+  if (!normalized || existing.includes(normalized)) return existing;
+  return [...existing, normalized];
+}
+
+/**
+ * Return a new label list with the given label removed.
+ */
+export function removePolicyLabel(labels: string[] | undefined, label: string): string[] {
+  const normalized = normalizePolicyLabel(label);
+  return (labels ?? []).filter((existing) => existing !== normalized);
+}
+
+/**
+ * Filter policies by an internal categorization label.
+ * When no label is provided, all policies are returned unchanged.
+ */
+export function filterPoliciesByLabel<T extends { labels?: string[] }>(
+  policies: T[],
+  label: string | undefined,
+): T[] {
+  if (!label) return policies;
+  const normalized = normalizePolicyLabel(label);
+  if (!normalized) return policies;
+  return policies.filter((policy) => (policy.labels ?? []).includes(normalized));
+}
 
 function truncateAddress(address: string): string {
   if (address.length <= 8) return address;
@@ -260,5 +362,3 @@ export function PremiumCurrencySelector({
 }
 
 interface PolicyCardProps
-
-/* … truncated 1781 chars — edit only what you need near the top … */
