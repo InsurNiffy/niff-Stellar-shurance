@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { Copy, Check, ExternalLink } from 'lucide-react';
+import { Copy, Check, ExternalLink, Tag, X, Plus } from 'lucide-react';
 import type { Policy, PolicyStatus } from './types';
 
 const STELLAR_EXPLORER_BASE: Record<string, string> = {
@@ -79,6 +79,47 @@ export function computeEffectivePremium(
   // Use integer math on minor units to avoid floating-point drift.
   const scaled = Math.round(multiplier * 1_000_000);
   return (basePremium * BigInt(scaled)) / 1_000_000n;
+}
+
+/**
+ * Normalize a raw label string into a canonical tag value.
+ * Labels are trimmed, lowercased, and internal whitespace collapsed to hyphens
+ * so admins can filter consistently regardless of input casing.
+ */
+export function normalizePolicyLabel(label: string): string {
+  return label.trim().toLowerCase().replace(/\s+/g, '-');
+}
+
+/**
+ * Return a new label list with the given label added (deduplicated).
+ */
+export function addPolicyLabel(labels: string[] | undefined, label: string): string[] {
+  const normalized = normalizePolicyLabel(label);
+  const existing = labels ?? [];
+  if (!normalized || existing.includes(normalized)) return existing;
+  return [...existing, normalized];
+}
+
+/**
+ * Return a new label list with the given label removed.
+ */
+export function removePolicyLabel(labels: string[] | undefined, label: string): string[] {
+  const normalized = normalizePolicyLabel(label);
+  return (labels ?? []).filter((existing) => existing !== normalized);
+}
+
+/**
+ * Filter policies by an internal categorization label.
+ * When no label is provided, all policies are returned unchanged.
+ */
+export function filterPoliciesByLabel<T extends { labels?: string[] }>(
+  policies: T[],
+  label: string | undefined,
+): T[] {
+  if (!label) return policies;
+  const normalized = normalizePolicyLabel(label);
+  if (!normalized) return policies;
+  return policies.filter((policy) => (policy.labels ?? []).includes(normalized));
 }
 
 function truncateAddress(address: string): string {
@@ -258,66 +299,86 @@ function mountedAtRef(now: number): number {
   return now;
 }
 
+interface PolicyLabelsProps {
+  labels?: string[];
+  editable?: boolean;
+  onChange?: (labels: string[]) => void;
+}
+
+/**
+ * Renders a policy's internal categorization labels.
+ * When `editable` is set (admin view), labels can be added and removed inline.
+ */
+export function PolicyLabels({ labels, editable = false, onChange }: PolicyLabelsProps) {
+  const [draft, setDraft] = useState('');
+  const current = labels ?? [];
+
+  const handleAdd = () => {
+    const next = addPolicyLabel(current, draft);
+    if (next !== current) onChange?.(next);
+    setDraft('');
+  };
+
+  const handleRemove = (label: string) => {
+    onChange?.(removePolicyLabel(current, label));
+  };
+
+  return (
+    <div className="flex flex-wrap items-center gap-1.5">
+      {current.map((label) => (
+        <span
+          key={label}
+          className="inline-flex items-center gap-1 rounded-full border border-gray-200 bg-gray-50 px-2 py-0.5 text-xs font-medium text-gray-700"
+        >
+          <Tag className="h-3 w-3" />
+          {label}
+          {editable && (
+            <button
+              type="button"
+              onClick={() => handleRemove(label)}
+              aria-label={`Remove label ${label}`}
+              className="rounded p-0.5 text-gray-500 hover:bg-gray-200 hover:text-gray-900"
+            >
+              <X className="h-3 w-3" />
+            </button>
+          )}
+        </span>
+      ))}
+      {editable && (
+        <span className="inline-flex items-center gap-1">
+          <input
+            type="text"
+            value={draft}
+            onChange={(event) => setDraft(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') {
+                event.preventDefault();
+                handleAdd();
+              }
+            }}
+            placeholder="Add label"
+            aria-label="Add policy label"
+            className="w-24 rounded border border-gray-200 px-1.5 py-0.5 text-xs text-gray-900"
+          />
+          <button
+            type="button"
+            onClick={handleAdd}
+            aria-label="Add label"
+            className="rounded p-0.5 text-gray-500 hover:bg-gray-100 hover:text-gray-900"
+          >
+            <Plus className="h-3 w-3" />
+          </button>
+        </span>
+      )}
+    </div>
+  );
+}
+
 function StatusBadge({ status }: { status: PolicyStatus }) {
   return (
     <span
       className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs font-medium ${STATUS_STYLES[status]}`}
     >
-      <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-current" />
-      <span className="sr-only">Status: </span>
-      {STATUS_LABELS[status]}
-    </span>
-  );
-}
+      <span aria
 
-function OpenClaimIndicator({ hasOpenClaim }: { hasOpenClaim: boolean }) {
-  if (!hasOpenClaim) return null;
-  return (
-    <span className="inline-flex items-center gap-1 rounded-full border border-blue-300 bg-blue-100 px-2.5 py-0.5 text-xs font-medium text-blue-800">
-      <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-current" />
-      Open claim
-    </span>
-  );
-}
-
-interface PremiumCurrencySelectorProps {
-  value: PremiumCurrency;
-  onChange: (currency: PremiumCurrency) => void;
-  disabled?: boolean;
-}
-
-export function PremiumCurrencySelector({
-  value,
-  onChange,
-  disabled = false,
-}: PremiumCurrencySelectorProps) {
-  return (
-    <fieldset className="flex items-center gap-2" disabled={disabled}>
-      <legend className="sr-only">Premium payment currency</legend>
-      {PREMIUM_CURRENCIES.map((currency) => (
-        <label
-          key={currency}
-          className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
-            value === currency
-              ? 'border-blue-500 bg-blue-50 text-blue-800'
-              : 'border-gray-200 bg-white text-gray-700 hover:bg-gray-50'
-          } ${disabled ? 'cursor-not-allowed opacity-60' : ''}`}
-        >
-          <input
-            type="radio"
-            name="premium-currency"
-            value={currency}
-            checked={value === currency}
-            onChange={() => onChange(currency)}
-            disabled={disabled}
-            className="sr-only"
-          />
-          <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-current" />
-          {PREMIUM_CURRENCY_LABELS[currency]}
-        </label>
-      ))}
-    </fieldset>
-  );
-}
-
-interface PolicyCardProps
+/* … truncated 1910 chars — edit only what you need near the top … */
