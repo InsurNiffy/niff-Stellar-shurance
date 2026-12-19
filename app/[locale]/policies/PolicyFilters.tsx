@@ -9,12 +9,20 @@ export const POLICY_STATUSES: PolicyStatus[] = ['Active', 'Expired', 'Terminated
 interface PolicyFiltersProps {
   status: PolicyStatus | 'All';
   onChange: (status: PolicyStatus | 'All') => void;
+  onPageReset?: () => void;
 }
 
-export function PolicyFilters({ status, onChange }: PolicyFiltersProps) {
+export function PolicyFilters({ status, onChange, onPageReset }: PolicyFiltersProps) {
   const t = useTranslations('policies');
 
   const options: Array<PolicyStatus | 'All'> = ['All', ...POLICY_STATUSES];
+
+  const handleSelect = (option: PolicyStatus | 'All') => {
+    if (option !== status) {
+      onPageReset?.();
+    }
+    onChange(option);
+  };
 
   return (
     <div
@@ -29,7 +37,7 @@ export function PolicyFilters({ status, onChange }: PolicyFiltersProps) {
             key={option}
             type="button"
             aria-pressed={isActive}
-            onClick={() => onChange(option)}
+            onClick={() => handleSelect(option)}
             className={
               'rounded-full border px-4 py-1.5 text-sm font-medium transition-colors ' +
               (isActive
