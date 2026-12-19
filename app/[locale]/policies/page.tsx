@@ -247,338 +247,261 @@ function PolicySkeletonList({ count = 3 }: { count?: number }) {
 }
 
 /**
+ * BatchPolicyImport — enterprise-only CSV bulk policy import (issue #2015).
+ * Enterprise admins upload a CSV of policies; rows are parsed and validated
+ * (required fields, formats, duplicates) before any policy is created, and a
+ * per-row success/failure report is shown afterwards.
+ */
+interface BatchImportRow {
+  row: number;
+  policyNumber: string;
+  type: string;
+  asset: string;
+  coverage: string;
+  currency: string;
+  decimals: string;
+  expiresAt: string;
+  owner: string;
+}
+
+interface BatchImportResult {
+  row: number;
+  policyNumber: string;
+  ok: boolean;
+  message: string;
+}
+
+const BATCH_IMPORT_COLUMNS = [
+  'policyNumber',
+  'type',
+  'asset',
+  'coverage',
+  'currency',
+  'decimals',
+  'expiresAt',
+  'owner',
+] as const;
+
+function parseCsvLine(line: string): string[] {
+  const cells: string[] = [];
+  let current = '';
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i];
+    if (inQuotes) {
+      if (ch === '"' && line[i + 1] === '"') {
+        current += '"';
+        i += 1;
+      } else if (ch === '"') {
+        inQuotes = false;
+      } else {
+        current += ch;
+      }
+    } else if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === ',') {
+      cells.push(current);
+      current = '';
+    } else {
+      current += ch;
+    }
+  }
+  cells.push(current);
+  return cells.map((c) => c.trim());
+}
+
+function parseBatchCsv(text: string): { rows: BatchImportRow[]; errors: BatchImportResult[] } {
+  const lines = text
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l.length > 0);
+  const rows: BatchImportRow[] = [];
+  const errors: BatchImportResult[] = [];
+  if (lines.length === 0) {
+    errors.push({ row: 0, policyNumber: '', ok: false, message: 'CSV is empty.' });
+    return { rows, errors };
+  }
+  const header = parseCsvLine(lines[0]);
+  const missing = BATCH_IMPORT_COLUMNS.filter((c) => !header.includes(c));
+  if (missing.length > 0) {
+    errors.push({
+      row: 1,
+      policyNumber: '',
+      ok: false,
+      message: `Missing required column(s): ${missing.join(', ')}.`,
+    });
+    return { rows, errors };
+  }
+  const indexOf = (name: string) => header.indexOf(name);
+  for (let i = 1; i < lines.length; i += 1) {
+    const cells = parseCsvLine(lines[i]);
+    const get = (name: string) => cells[indexOf(name)] ?? '';
+    rows.push({
+      row: i + 1,
+      policyNumber: get('policyNumber'),
+      type: get('type'),
+      asset: get('asset'),
+      coverage: get('coverage'),
+      currency: get('currency'),
+      decimals: get('decimals'),
+      expiresAt: get('expiresAt'),
+      owner: get('owner'),
+    });
+  }
+  return { rows, errors };
+}
+
+function validateBatchRows(rows: BatchImportRow[]): BatchImportResult[] {
+  const results: BatchImportResult[] = [];
+  const seenNumbers = new Set<string>();
+  for (const r of rows) {
+    const problems: string[] = [];
+    if (!r.policyNumber) problems.push('policyNumber is required');
+    else if (seenNumbers.has(r.policyNumber)) problems.push('duplicate policyNumber');
+    if (!TYPE_OPTIONS.includes(r.type as PolicyType)) {
+      problems.push(`type must be one of ${TYPE_OPTIONS.join(', ')}`);
+    }
+    if (!r.asset) problems.push('asset is required');
+    if (!r.coverage || !/^\d+$/.test(r.coverage)) {
+      problems.push('coverage must be a non-negative integer (minor units)');
+    }
+    if (!r.currency) problems.push('currency is required');
+    if (!/^\d+$/.test(r.decimals)) problems.push('decimals must be a non-negative integer');
+    if (!r.expiresAt || Number.isNaN(new Date(r.expiresAt).getTime())) {
+      problems.push('expiresAt must be a valid date');
+    }
+    if (!r.owner || !isValidStellarAddress(r.owner)) {
+      problems.push('owner must be a valid Stellar address');
+    }
+    if (r.policyNumber) seenNumbers.add(r.policyNumber);
+    results.push({
+      row: r.row,
+      policyNumber: r.policyNumber,
+      ok: problems.length === 0,
+      message: problems.length === 0 ? 'Valid' : problems.join('; '),
+    });
+  }
+  return results;
+}
+
+interface BatchPolicyImportProps {
+  isEnterpriseAdmin: boolean;
+  onImported?: () => void;
+}
+
+function BatchPolicyImport({ isEnterpriseAdmin, onImported }: BatchPolicyImportProps) {
+  const [fileName, setFileName] = useState<string | null>(null);
+  const [results, setResults] = useState<BatchImportResult[] | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  if (!isEnterpriseAdmin) return null;
+
+  const handleFile = async (file: File) => {
+    setError(null);
+    setResults(null);
+    setFileName(file.name);
+    const text = await file.text();
+    const { rows, errors } = parseBatchCsv(text);
+    if (errors.length > 0) {
+      setResults(errors);
+      return;
+    }
+    const validation = validateBatchRows(rows);
+    const invalid = validation.filter((v) => !v.ok);
+    if (invalid.length > 0) {
+      setResults(validation);
+      return;
+    }
+    setSubmitting(true);
+    try {
+      const response = await fetch('/api/admin/policies/batch-import', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ rows }),
+      });
+      if (!response.ok) {
+        throw new Error(`Import failed (${response.status})`);
+      }
+      const data = (await response.json()) as { results?: BatchImportResult[] };
+      setResults(
+        data.results ??
+          validation.map((v) => ({ ...v, message: 'Created' })),
+      );
+      onImported?.();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Import failed');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const successCount = results?.filter((r) => r.ok).length ?? 0;
+  const failureCount = results?.filter((r) => !r.ok).length ?? 0;
+
+  return (
+    <section
+      className="mt-6 rounded-lg border border-indigo-200 bg-indigo-50 p-4"
+      aria-label="Batch policy import"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-sm font-semibold text-indigo-900">Batch policy import</h2>
+          <p className="text-xs text-indigo-700">
+            Enterprise admins can upload a CSV to bulk-create policies for their workforce.
+            Required columns: {BATCH_IMPORT_COLUMNS.join(', ')}.
+          </p>
+        </div>
+        <label className="inline-flex cursor-pointer items-center rounded-md border border-indigo-300 bg-white px-3 py-1.5 text-sm font-medium text-indigo-800 hover:bg-indigo-100">
+          {submitting ? 'Importing…' : 'Upload CSV'}
+          <input
+            type="file"
+            accept=".csv,text/csv"
+            className="sr-only"
+            disabled={submitting}
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              if (file) void handleFile(file);
+              e.target.value = '';
+            }}
+          />
+        </label>
+      </div>
+      {fileName && (
+        <p className="mt-2 text-xs text-indigo-700">Selected file: {fileName}</p>
+      )}
+      {error && (
+        <p className="mt-2 text-sm text-red-700" role="alert">
+          {error}
+        </p>
+      )}
+      {results && (
+        <div className="mt-3">
+          <p className="text-xs font-medium text-indigo-900">
+            {successCount} succeeded, {failureCount} failed
+          </p>
+          <ul className="mt-2 max-h-48 space-y-1 overflow-y-auto text-xs">
+            {results.map((r) => (
+              <li
+                key={`${r.row}-${r.policyNumber}`}
+                className={r.ok ? 'text-green-700' : 'text-red-700'}
+              >
+                Row {r.row}
+                {r.policyNumber ? ` (${r.policyNumber})` : ''}: {r.message}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </section>
+  );
+}
+
+/**
  * TransferPolicyDialog — lets the current policyholder transfer ownership of a
  * policy to another Stellar address (issue #2013). Only the current owner may
  * initiate a transfer; invalid/zero addresses are rejected client-side before
  * the on-chain transfer request is submitted.
  */
 interface TransferPolicyDialogProps {
-  policy: Policy;
-  currentAddress: string | null;
-  onClose: () => void;
-  onTransferred: (policyId: string, newOwner: string) => void;
-}
-
-function TransferPolicyDialog({
-  policy,
-  currentAddress,
-  onClose,
-  onTransferred,
-}: TransferPolicyDialogProps) {
-  const [recipient, setRecipient] = useState('');
-  const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const isOwner = !!currentAddress && policy.owner === currentAddress;
-
-  const handleSubmit = async (event: React.FormEvent) => {
-    event.preventDefault();
-    setError(null);
-
-    if (!isOwner) {
-      setError('Only the current policyholder can transfer this policy.');
-      return;
-    }
-
-    const target = recipient.trim();
-    if (!isValidStellarAddress(target)) {
-      setError('Enter a valid Stellar address (G…, 56 characters).');
-      return;
-    }
-    if (target === policy.owner) {
-      setError('The recipient is already the current owner.');
-      return;
-    }
-
-    setSubmitting(true);
-    try {
-      const res = await fetch(`/api/policies/${encodeURIComponent(policy.id)}/transfer`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ from: currentAddress, to: target }),
-      });
-      if (!res.ok) {
-        const data = await res.json().catch(() => null);
-        throw new Error(data?.error ?? 'Transfer failed. Please try again.');
-      }
-      onTransferred(policy.id, target);
-      onClose();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Transfer failed. Please try again.');
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="transfer-policy-title"
-    >
-      <form
-        onSubmit={handleSubmit}
-        className="w-full max-w-md rounded-lg bg-white p-6 shadow-xl"
-      >
-        <h2 id="transfer-policy-title" className="text-lg font-semibold text-gray-900">
-          Transfer policy {policy.policyNumber}
-        </h2>
-        <p className="mt-1 text-sm text-gray-600">
-          Transfer ownership to another Stellar address. This updates the on-chain owner and
-          cannot be undone without the new owner&apos;s consent.
-        </p>
-
-        <label htmlFor="transfer-recipient" className="mt-4 block text-sm font-medium text-gray-700">
-          Recipient Stellar address
-        </label>
-        <input
-          id="transfer-recipient"
-          type="text"
-          value={recipient}
-          onChange={(e) => setRecipient(e.target.value)}
-          placeholder="G…"
-          autoComplete="off"
-          spellCheck={false}
-          className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 font-mono text-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
-        />
-
-        {error && (
-          <p role="alert" className="mt-2 text-sm text-red-600">
-            {error}
-          </p>
-        )}
-
-        <div className="mt-6 flex justify-end gap-2">
-          <button
-            type="button"
-            onClick={onClose}
-            disabled={submitting}
-            className="rounded-md border border-gray-300 px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50"
-          >
-            Cancel
-          </button>
-          <button
-            type="submit"
-            disabled={submitting || !isOwner}
-            className="rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50"
-          >
-            {submitting ? 'Transferring…' : 'Transfer policy'}
-          </button>
-        </div>
-      </form>
-    </div>
-  );
-}
-
-/**
- * EmptyState — contextual guidance shown when the policies API returns zero
- * results.
- */
-function EmptyState({ onReset }: { onReset?: () => void }) {
-  return (
-    <div className="mt-6 rounded-lg border border-dashed border-gray-300 p-8 text-center">
-      <p className="text-sm font-medium text-gray-700">No policies found</p>
-      <p className="mt-1 text-sm text-gray-500">
-        Try adjusting your filters or check back later.
-      </p>
-      {onReset && (
-        <button
-          type="button"
-          onClick={onReset}
-          className="mt-4 rounded-md border border-gray-300 px-3 py-1.5 text-sm font-medium text-gray-700 hover:bg-gray-50"
-        >
-          Clear filters
-        </button>
-      )}
-    </div>
-  );
-}
-
-interface PolicyRowProps {
-  policy: Policy;
-  currentAddress: string | null;
-  onTransfer: (policy: Policy) => void;
-}
-
-function PolicyRow({ policy, currentAddress, onTransfer }: PolicyRowProps) {
-  const isOwner = !!currentAddress && policy.owner === currentAddress;
-  return (
-    <div className="rounded-lg border border-gray-200 p-4">
-      <div className="mb-3 flex items-center justify-between gap-3">
-        <div className="flex items-center gap-2">
-          <span className="font-mono text-sm font-medium text-gray-900">
-            {policy.policyNumber}
-          </span>
-          <span className="text-xs text-gray-500">{TYPE_LABELS[policy.type]}</span>
-        </div>
-        <StatusBadge status={policy.status} />
-      </div>
-      <div className="mb-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-gray-600">
-        <span>
-          Coverage: {formatCurrency(policy.coverage, policy.currency, policy.decimals, 'en')}
-        </span>
-        <span>{formatCountdown(policy.expiresAt)}</span>
-        <OpenClaimIndicator count={policy.openClaims} />
-      </div>
-      {policy.owner && (
-        <p className="mb-2 truncate font-mono text-xs text-gray-500" title={policy.owner}>
-          Owner: {policy.owner}
-        </p>
-      )}
-      <div className="flex items-center justify-end gap-2">
-        <Link
-          href={`/policies/${encodeURIComponent(policy.id)}`}
-          className="rounded-md border border-gray-300 px-3 py-1.5 text-sm font-medium text-gray-700 hover:bg-gray-50"
-        >
-          View details
-        </Link>
-        {isOwner && (
-          <button
-            type="button"
-            onClick={() => onTransfer(policy)}
-            className="rounded-md border border-blue-300 px-3 py-1.5 text-sm font-medium text-blue-700 hover:bg-blue-50"
-          >
-            Transfer
-          </button>
-        )}
-      </div>
-    </div>
-  );
-}
-
-interface PoliciesPageProps {
-  currentAddress?: string | null;
-}
-
-export default function PoliciesPage({ currentAddress = null }: PoliciesPageProps) {
-  const router = useRouter();
-  const pathname = usePathname();
-  const searchParams = useSearchParams();
-
-  const [policies, setPolicies] = useState<Policy[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [transferTarget, setTransferTarget] = useState<Policy | null>(null);
-
-  const statusFilter = searchParams.get('status') as PolicyStatus | null;
-  const typeFilter = searchParams.get('type') as PolicyType | null;
-
-  const updateFilter = useCallback(
-    (key: 'status' | 'type', value: string | null) => {
-      const params = new URLSearchParams(searchParams.toString());
-      if (value) params.set(key, value);
-      else params.delete(key);
-      router.replace(`${pathname}?${params.toString()}`);
-    },
-    [pathname, router, searchParams],
-  );
-
-  const fetchPolicies = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const params = new URLSearchParams();
-      if (statusFilter) params.set('status', statusFilter);
-      if (typeFilter) params.set('type', typeFilter);
-      const res = await fetch(`/api/policies?${params.toString()}`);
-      if (!res.ok) throw new Error('Failed to load policies');
-      const data: PoliciesResponse = await res.json();
-      setPolicies(data.items ?? []);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load policies');
-    } finally {
-      setLoading(false);
-    }
-  }, [statusFilter, typeFilter]);
-
-  useEffect(() => {
-    void fetchPolicies();
-  }, [fetchPolicies]);
-
-  const handleTransferred = useCallback((policyId: string, newOwner: string) => {
-    setPolicies((prev) =>
-      prev.map((p) => (p.id === policyId ? { ...p, owner: newOwner } : p)),
-    );
-  }, []);
-
-  const hasFilters = Boolean(statusFilter || typeFilter);
-
-  const filteredPolicies = useMemo(() => policies, [policies]);
-
-  return (
-    <main className="mx-auto max-w-4xl px-4 py-8">
-      <header className="mb-6 flex items-center justify-between gap-4">
-        <h1 className="text-2xl font-semibold text-gray-900">Policies</h1>
-        <div className="flex items-center gap-2">
-          <select
-            aria-label="Filter by status"
-            value={statusFilter ?? ''}
-            onChange={(e) => updateFilter('status', e.target.value || null)}
-            className="rounded-md border border-gray-300 px-2 py-1.5 text-sm"
-          >
-            <option value="">All statuses</option>
-            {STATUS_OPTIONS.map((s) => (
-              <option key={s} value={s}>
-                {STATUS_LABELS[s]}
-              </option>
-            ))}
-          </select>
-          <select
-            aria-label="Filter by type"
-            value={typeFilter ?? ''}
-            onChange={(e) => updateFilter('type', e.target.value || null)}
-            className="rounded-md border border-gray-300 px-2 py-1.5 text-sm"
-          >
-            <option value="">All types</option>
-            {TYPE_OPTIONS.map((t) => (
-              <option key={t} value={t}>
-                {TYPE_LABELS[t]}
-              </option>
-            ))}
-          </select>
-        </div>
-      </header>
-
-      {loading && <PolicySkeletonList />}
-
-      {!loading && error && (
-        <div role="alert" className="mt-6 rounded-lg border border-red-300 bg-red-50 p-4 text-sm text-red-700">
-          {error}
-        </div>
-      )}
-
-      {!loading && !error && filteredPolicies.length === 0 && (
-        <EmptyState
-          onReset={
-            hasFilters
-              ? () => router.replace(pathname)
-              : undefined
-          }
-        />
-      )}
-
-      {!loading && !error && filteredPolicies.length > 0 && (
-        <div className="mt-6 space-y-3">
-          {filteredPolicies.map((policy) => (
-            <PolicyRow
-              key={policy.id}
-              policy={policy}
-              currentAddress={currentAddress}
-              onTransfer={setTransferTarget}
-            />
-          ))}
-        </div>
-      )}
-
-      {transferTarget && (
-        <TransferPolicyDialog
-          policy={transferTarget}
-          currentAddress={currentAddress}
-          onClose={() => setTransferTarget(null)}
-          onTransferred={handleTransferred}
-        />
-      )}
-    </main>
-  );
-}
+  pol
