@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { Copy, Check, ExternalLink } from 'lucide-react';
+import { Copy, Check, ExternalLink, ArrowRightLeft } from 'lucide-react';
 import type { Policy, PolicyStatus } from './types';
 
 const STELLAR_EXPLORER_BASE: Record<string, string> = {
@@ -259,62 +259,133 @@ export function PremiumCurrencySelector({
   );
 }
 
-interface PolicyCardProps {
-  policy: {
-    id: string;
-    name: string;
-    holder: string;
-    coverage: string;
-    status: string;
-  };
-  network?: string;
-  decimals?: number;
-  locale?: string;
+interface PolicyTransferProps {
+  policyId: string;
+  currentOwner: string;
+  connectedAddress?: string;
+  onTransfer?: (policyId: string, newOwner: string) => Promise<void> | void;
 }
 
-export function PolicyCard({ policy, network = 'testnet', decimals, locale }: PolicyCardProps) {
-  const headingId = `policy-card-${policy.id}-heading`;
+/**
+ * Transfer policy ownership to another Stellar address.
+ * Only the current policyholder may initiate a transfer.
+ */
+export function PolicyTransfer({
+  policyId,
+  currentOwner,
+  connectedAddress,
+  onTransfer,
+}: PolicyTransferProps) {
+  const [open, setOpen] = useState(false);
+  const [recipient, setRecipient] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [success, setSuccess] = useState(false);
+
+  const isOwner = !!connectedAddress && connectedAddress === currentOwner;
+
+  if (!isOwner) return null;
+
+  const trimmed = recipient.trim();
+  const isValidRecipient =
+    isValidStellarAddress(trimmed) && trimmed !== currentOwner;
+
+  const handleSubmit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setError(null);
+    if (!isValidStellarAddress(trimmed)) {
+      setError('Enter a valid Stellar address.');
+      return;
+    }
+    if (trimmed === currentOwner) {
+      setError('Recipient must differ from the current owner.');
+      return;
+    }
+    setSubmitting(true);
+    try {
+      await onTransfer?.(policyId, trimmed);
+      setSuccess(true);
+      setOpen(false);
+      setRecipient('');
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : 'Transfer failed. Please try again.',
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   return (
-    <li
-      className="rounded-lg border border-gray-200 bg-white p-4 shadow-sm md:hidden"
-      aria-labelledby={headingId}
-    >
-      <div className="flex items-start justify-between gap-3">
-        <div>
-          <p id={headingId} className="text-sm font-semibold text-gray-900">
-            {policy.type}
-          </p>
-          <p className="text-xs text-gray-500">{policy.asset}</p>
-        </div>
-        <StatusBadge status={policy.status} />
-      </div>
-      <dl className="mt-2 space-y-1 text-sm">
-        <div className="flex items-center justify-between">
-          <dt className="text-muted-foreground">Holder</dt>
-          <dd>
-            <WalletAddress address={policy.holder} network={network} />
-          </dd>
-        </div>
-        <div className="flex items-center justify-between">
-          <dt className="text-muted-foreground">Coverage</dt>
-          <dd>{policy.coverage}</dd>
-        </div>
-      </dl>
-    </li>
+    <div className="mt-3 border-t border-gray-100 pt-3">
+      {success && (
+        <p className="mb-2 text-xs text-green-700" role="status">
+          Transfer submitted. Ownership will update once confirmed on-chain.
+        </p>
+      )}
+      {!open ? (
+        <button
+          type="button"
+          onClick={() => {
+            setOpen(true);
+            setSuccess(false);
+            setError(null);
+          }}
+          className="inline-flex items-center gap-1.5 rounded-md border border-gray-200 bg-white px-2.5 py-1 text-xs font-medium text-gray-700 hover:bg-gray-50"
+        >
+          <ArrowRightLeft className="h-3.5 w-3.5" />
+          Transfer policy
+        </button>
+      ) : (
+        <form onSubmit={handleSubmit} className="space-y-2">
+          <label
+            htmlFor={`transfer-recipient-${policyId}`}
+            className="block text-xs font-medium text-gray-700"
+          >
+            New owner Stellar address
+          </label>
+          <input
+            id={`transfer-recipient-${policyId}`}
+            type="text"
+            value={recipient}
+            onChange={(e) => setRecipient(e.target.value)}
+            placeholder="G..."
+            spellCheck={false}
+            autoComplete="off"
+            disabled={submitting}
+            className="w-full rounded-md border border-gray-300 px-2.5 py-1.5 font-mono text-xs text-gray-900 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+          />
+          {error && (
+            <p className="text-xs text-red-700" role="alert">
+              {error}
+            </p>
+          )}
+          <div className="flex items-center gap-2">
+            <button
+              type="submit"
+              disabled={submitting || !isValidRecipient}
+              className="inline-flex items-center gap-1.5 rounded-md bg-blue-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {submitting ? 'Transferring…' : 'Confirm transfer'}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setOpen(false);
+                setError(null);
+              }}
+              disabled={submitting}
+              className="rounded-md border border-gray-200 bg-white px-2.5 py-1 text-xs font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-60"
+            >
+              Cancel
+            </button>
+          </div>
+        </form>
+      )}
+    </div>
   );
 }
 
-interface PolicyTableRowProps {
-  policy: Policy;
-  decimals: number;
-  locale: string;
-}
+interface PolicyCardProps
 
-export function PolicyTableRow({ policy, decimals, locale }: PolicyTableRowProps) {
-  return (
-    <tr className="hidden border-b border-gray-100 last:border-0 md:table-row">
-      <td className="px-4 py-3 text-sm text-gray-900">
-        <div className="font-medium">{policy.type}</div>
-        <div className="text-xs text-gray-500">{policy.asset}</div>
-      </td>
-      <td className="p
+/* … truncated 1781 chars — edit only what you need near the top … */

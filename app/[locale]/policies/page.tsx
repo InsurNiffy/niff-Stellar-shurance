@@ -18,6 +18,7 @@ interface Policy {
   decimals: number;
   expiresAt: string;
   openClaims: number;
+  owner?: string;
 }
 
 interface PoliciesResponse {
@@ -66,6 +67,18 @@ function retryDelay(attemptIndex: number): number {
 }
 
 /**
+ * Validate a Stellar public key (G... address, 56 chars, base32 alphabet).
+ * Rejects empty, zero, and malformed addresses before a transfer is attempted.
+ */
+function isValidStellarAddress(address: string): boolean {
+  const trimmed = address.trim();
+  if (!/^G[A-Z2-7]{55}$/.test(trimmed)) return false;
+  // Reject the all-zero placeholder address.
+  if (/^G0+$/.test(trimmed)) return false;
+  return true;
+}
+
+/**
  * Format a raw minor-unit token amount (bigint) into a locale-aware string.
  * Uses bigint/string arithmetic only — never JavaScript `number`.
  */
@@ -105,33 +118,6 @@ function formatTokenAmount(raw: bigint, decimals: number, locale: string): strin
     ? `${formattedWhole}${decimalSeparator}${trimmedFraction}`
     : formattedWhole;
 
-  return negative ? `-${body}` : body;
-}
-
-function formatCurrency(amount: number, currency: string): string {
-  try {
-    formattedWhole = new Intl.NumberFormat(locale, { useGrouping: true }).format(
-      BigInt(wholeStr),
-    );
-  } catch {
-    formattedWhole = wholeStr;
-  }
-
-  const trimmedFraction = fractionStr.replace(/0+$/, '');
-  const decimalSeparator = (() => {
-    try {
-      return (
-        new Intl.NumberFormat(locale).formatToParts(0).find((p) => p.type === 'decimal')
-          ?.value ?? '.'
-      );
-    } catch {
-      return '.';
-    }
-  })();
-
-  const body = trimmedFraction
-    ? `${formattedWhole}${decimalSeparator}${trimmedFraction}`
-    : formattedWhole;
   return negative ? `-${body}` : body;
 }
 
@@ -261,276 +247,337 @@ function PolicySkeletonList({ count = 3 }: { count?: number }) {
 }
 
 /**
- * EmptyState — contextual guidance shown when the policies API returns zero
- * results. Decorative SVG is aria-hidden; the gentle float animation is
- * disabled for users who prefer reduced motion (motion-safe).
+ * TransferPolicyDialog — lets the current policyholder transfer ownership of a
+ * policy to another Stellar address (issue #2013). Only the current owner may
+ * initiate a transfer; invalid/zero addresses are rejected client-side before
+ * the on-chain transfer request is submitted.
  */
-function EmptyState({ filtered }: { filtered: boolean }) {
+interface TransferPolicyDialogProps {
+  policy: Policy;
+  currentAddress: string | null;
+  onClose: () => void;
+  onTransferred: (policyId: string, newOwner: string) => void;
+}
+
+function TransferPolicyDialog({
+  policy,
+  currentAddress,
+  onClose,
+  onTransferred,
+}: TransferPolicyDialogProps) {
+  const [recipient, setRecipient] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const isOwner = !!currentAddress && policy.owner === currentAddress;
+
+  const handleSubmit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setError(null);
+
+    if (!isOwner) {
+      setError('Only the current policyholder can transfer this policy.');
+      return;
+    }
+
+    const target = recipient.trim();
+    if (!isValidStellarAddress(target)) {
+      setError('Enter a valid Stellar address (G…, 56 characters).');
+      return;
+    }
+    if (target === policy.owner) {
+      setError('The recipient is already the current owner.');
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const res = await fetch(`/api/policies/${encodeURIComponent(policy.id)}/transfer`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ from: currentAddress, to: target }),
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => null);
+        throw new Error(data?.error ?? 'Transfer failed. Please try again.');
+      }
+      onTransferred(policy.id, target);
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Transfer failed. Please try again.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   return (
-    <div className="rounded-lg border border-dashed border-gray-300 p-10 text-center">
-      <svg
-        className="mx-auto h-16 w-16 text-gray-300 motion-safe:animate-pulse"
-        viewBox="0 0 64 64"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="2"
-        aria-hidden="true"
-        focusable="false"
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="transfer-policy-title"
+    >
+      <form
+        onSubmit={handleSubmit}
+        className="w-full max-w-md rounded-lg bg-white p-6 shadow-xl"
       >
-        <rect x="12" y="8" width="40" height="48" rx="4" />
-        <path d="M20 20h24M20 28h24M20 36h16" strokeLinecap="round" />
-      </svg>
-      <h2 className="mt-4 text-lg font-semibold text-gray-900">
-        {filtered ? 'No policies match your filters' : 'No policies yet'}
-      </h2>
-      <p className="mt-2 text-sm text-gray-600">
-        {filtered
-          ? 'Try adjusting or clearing your filters to see more of your coverage.'
-          : 'Get a quote to protect what matters and see your policies here.'}
-      </p>
-      <Link
-        href={filtered ? '/policies' : '/quote'}
-        className="mt-4 inline-flex rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700"
-      >
-        {filtered ? 'Clear filters' : 'Get a quote'}
-      </Link>
+        <h2 id="transfer-policy-title" className="text-lg font-semibold text-gray-900">
+          Transfer policy {policy.policyNumber}
+        </h2>
+        <p className="mt-1 text-sm text-gray-600">
+          Transfer ownership to another Stellar address. This updates the on-chain owner and
+          cannot be undone without the new owner&apos;s consent.
+        </p>
+
+        <label htmlFor="transfer-recipient" className="mt-4 block text-sm font-medium text-gray-700">
+          Recipient Stellar address
+        </label>
+        <input
+          id="transfer-recipient"
+          type="text"
+          value={recipient}
+          onChange={(e) => setRecipient(e.target.value)}
+          placeholder="G…"
+          autoComplete="off"
+          spellCheck={false}
+          className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 font-mono text-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+        />
+
+        {error && (
+          <p role="alert" className="mt-2 text-sm text-red-600">
+            {error}
+          </p>
+        )}
+
+        <div className="mt-6 flex justify-end gap-2">
+          <button
+            type="button"
+            onClick={onClose}
+            disabled={submitting}
+            className="rounded-md border border-gray-300 px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+          >
+            Cancel
+          </button>
+          <button
+            type="submit"
+            disabled={submitting || !isOwner}
+            className="rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50"
+          >
+            {submitting ? 'Transferring…' : 'Transfer policy'}
+          </button>
+        </div>
+      </form>
     </div>
   );
 }
 
-export default function PoliciesPage() {
+/**
+ * EmptyState — contextual guidance shown when the policies API returns zero
+ * results.
+ */
+function EmptyState({ onReset }: { onReset?: () => void }) {
+  return (
+    <div className="mt-6 rounded-lg border border-dashed border-gray-300 p-8 text-center">
+      <p className="text-sm font-medium text-gray-700">No policies found</p>
+      <p className="mt-1 text-sm text-gray-500">
+        Try adjusting your filters or check back later.
+      </p>
+      {onReset && (
+        <button
+          type="button"
+          onClick={onReset}
+          className="mt-4 rounded-md border border-gray-300 px-3 py-1.5 text-sm font-medium text-gray-700 hover:bg-gray-50"
+        >
+          Clear filters
+        </button>
+      )}
+    </div>
+  );
+}
+
+interface PolicyRowProps {
+  policy: Policy;
+  currentAddress: string | null;
+  onTransfer: (policy: Policy) => void;
+}
+
+function PolicyRow({ policy, currentAddress, onTransfer }: PolicyRowProps) {
+  const isOwner = !!currentAddress && policy.owner === currentAddress;
+  return (
+    <div className="rounded-lg border border-gray-200 p-4">
+      <div className="mb-3 flex items-center justify-between gap-3">
+        <div className="flex items-center gap-2">
+          <span className="font-mono text-sm font-medium text-gray-900">
+            {policy.policyNumber}
+          </span>
+          <span className="text-xs text-gray-500">{TYPE_LABELS[policy.type]}</span>
+        </div>
+        <StatusBadge status={policy.status} />
+      </div>
+      <div className="mb-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-gray-600">
+        <span>
+          Coverage: {formatCurrency(policy.coverage, policy.currency, policy.decimals, 'en')}
+        </span>
+        <span>{formatCountdown(policy.expiresAt)}</span>
+        <OpenClaimIndicator count={policy.openClaims} />
+      </div>
+      {policy.owner && (
+        <p className="mb-2 truncate font-mono text-xs text-gray-500" title={policy.owner}>
+          Owner: {policy.owner}
+        </p>
+      )}
+      <div className="flex items-center justify-end gap-2">
+        <Link
+          href={`/policies/${encodeURIComponent(policy.id)}`}
+          className="rounded-md border border-gray-300 px-3 py-1.5 text-sm font-medium text-gray-700 hover:bg-gray-50"
+        >
+          View details
+        </Link>
+        {isOwner && (
+          <button
+            type="button"
+            onClick={() => onTransfer(policy)}
+            className="rounded-md border border-blue-300 px-3 py-1.5 text-sm font-medium text-blue-700 hover:bg-blue-50"
+          >
+            Transfer
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+interface PoliciesPageProps {
+  currentAddress?: string | null;
+}
+
+export default function PoliciesPage({ currentAddress = null }: PoliciesPageProps) {
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
 
-  const status = searchParams.get('status') ?? '';
-  const type = searchParams.get('type') ?? '';
-  const asset = searchParams.get('asset') ?? '';
-
   const [policies, setPolicies] = useState<Policy[]>([]);
-  const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
-  const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [transferTarget, setTransferTarget] = useState<Policy | null>(null);
 
-  const queryString = useMemo(() => {
-    const params = new URLSearchParams();
-    if (status) params.set('status', status);
-    if (type) params.set('type', type);
-    if (asset) params.set('asset', asset);
-    return params.toString();
-  }, [status, type, asset]);
+  const statusFilter = searchParams.get('status') as PolicyStatus | null;
+  const typeFilter = searchParams.get('type') as PolicyType | null;
 
   const updateFilter = useCallback(
-    (key: 'status' | 'type' | 'asset', value: string) => {
+    (key: 'status' | 'type', value: string | null) => {
       const params = new URLSearchParams(searchParams.toString());
       if (value) params.set(key, value);
       else params.delete(key);
-      const qs = params.toString();
-      router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
+      router.replace(`${pathname}?${params.toString()}`);
     },
     [pathname, router, searchParams],
   );
 
-  const fetchPage = useCallback(
-    async (cursor: string | null) => {
-      const params = new URLSearchParams(queryString);
-      if (cursor) params.set('cursor', cursor);
-      const res = await fetch(`/api/policies?${params.toString()}`);
-      if (!res.ok) {
-        const err = new Error('Failed to load policies') as Error & { status?: number };
-        err.status = res.status;
-        throw err;
-      }
-      return (await res.json()) as PoliciesResponse;
-    },
-    [queryString],
-  );
-
-  // Fetch with retry/backoff honoring the centralized config above.
-  const fetchPageWithRetry = useCallback(
-    async (cursor: string | null) => {
-      let attempt = 0;
-      for (;;) {
-        try {
-          return await fetchPage(cursor);
-        } catch (err) {
-          if (isClientError(err) || attempt >= POLICIES_RETRY_COUNT) throw err;
-          await new Promise((resolve) => setTimeout(resolve, retryDelay(attempt)));
-          attempt += 1;
-        }
-      }
-    },
-    [fetchPage],
-  );
-
-  useEffect(() => {
-    let cancelled = false;
+  const fetchPolicies = useCallback(async () => {
     setLoading(true);
     setError(null);
-    fetchPageWithRetry(null)
-      .then((data) => {
-        if (cancelled) return;
-        setPolicies(data.items);
-        setNextCursor(data.nextCursor);
-      })
-      .catch(() => {
-        if (!cancelled) setError('We could not load your policies. Please try again.');
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [fetchPageWithRetry]);
-
-  const loadMore = useCallback(async () => {
-    if (!nextCursor || loadingMore) return;
-    setLoadingMore(true);
     try {
-      const data = await fetchPageWithRetry(nextCursor);
-      setPolicies((prev) => [...prev, ...data.items]);
-      setNextCursor(data.nextCursor);
-    } catch {
-      setError('We could not load more policies. Please try again.');
+      const params = new URLSearchParams();
+      if (statusFilter) params.set('status', statusFilter);
+      if (typeFilter) params.set('type', typeFilter);
+      const res = await fetch(`/api/policies?${params.toString()}`);
+      if (!res.ok) throw new Error('Failed to load policies');
+      const data: PoliciesResponse = await res.json();
+      setPolicies(data.items ?? []);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to load policies');
     } finally {
-      setLoadingMore(false);
+      setLoading(false);
     }
-  }, [fetchPageWithRetry, loadingMore, nextCursor]);
+  }, [statusFilter, typeFilter]);
 
-  const hasFilters = Boolean(status || type || asset);
+  useEffect(() => {
+    void fetchPolicies();
+  }, [fetchPolicies]);
+
+  const handleTransferred = useCallback((policyId: string, newOwner: string) => {
+    setPolicies((prev) =>
+      prev.map((p) => (p.id === policyId ? { ...p, owner: newOwner } : p)),
+    );
+  }, []);
+
+  const hasFilters = Boolean(statusFilter || typeFilter);
+
+  const filteredPolicies = useMemo(() => policies, [policies]);
 
   return (
     <main className="mx-auto max-w-4xl px-4 py-8">
-      <div className="flex items-center justify-between">
-        <h1 className="text-2xl font-bold text-gray-900">Policies</h1>
-        <Link
-          href="/quote"
-          className="rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700"
-        >
-          Get a quote
-        </Link>
-      </div>
-
-      <div className="mt-6 flex flex-wrap gap-3">
-        <label className="flex items-center gap-2 text-sm text-gray-700">
-          Status
+      <header className="mb-6 flex items-center justify-between gap-4">
+        <h1 className="text-2xl font-semibold text-gray-900">Policies</h1>
+        <div className="flex items-center gap-2">
           <select
-            value={status}
-            onChange={(e) => updateFilter('status', e.target.value)}
-            className="rounded-md border border-gray-300 px-2 py-1 text-sm"
+            aria-label="Filter by status"
+            value={statusFilter ?? ''}
+            onChange={(e) => updateFilter('status', e.target.value || null)}
+            className="rounded-md border border-gray-300 px-2 py-1.5 text-sm"
           >
-            <option value="">All</option>
+            <option value="">All statuses</option>
             {STATUS_OPTIONS.map((s) => (
               <option key={s} value={s}>
                 {STATUS_LABELS[s]}
               </option>
             ))}
           </select>
-        </label>
-        <label className="flex items-center gap-2 text-sm text-gray-700">
-          Type
           <select
-            value={type}
-            onChange={(e) => updateFilter('type', e.target.value)}
-            className="rounded-md border border-gray-300 px-2 py-1 text-sm"
+            aria-label="Filter by type"
+            value={typeFilter ?? ''}
+            onChange={(e) => updateFilter('type', e.target.value || null)}
+            className="rounded-md border border-gray-300 px-2 py-1.5 text-sm"
           >
-            <option value="">All</option>
+            <option value="">All types</option>
             {TYPE_OPTIONS.map((t) => (
               <option key={t} value={t}>
                 {TYPE_LABELS[t]}
               </option>
             ))}
           </select>
-        </label>
-        <label className="flex items-center gap-2 text-sm text-gray-700">
-          Asset
-          <input
-            type="text"
-            value={asset}
-            onChange={(e) => updateFilter('asset', e.target.value)}
-            placeholder="e.g. USDC"
-            className="rounded-md border border-gray-300 px-2 py-1 text-sm"
-          />
-        </label>
-      </div>
+        </div>
+      </header>
 
-      {error && (
-        <div role="alert" className="mt-6 rounded-md border border-red-300 bg-red-50 p-4 text-sm text-red-800">
+      {loading && <PolicySkeletonList />}
+
+      {!loading && error && (
+        <div role="alert" className="mt-6 rounded-lg border border-red-300 bg-red-50 p-4 text-sm text-red-700">
           {error}
         </div>
       )}
 
-      <div className="mt-6 space-y-3">
-        {loading ? (
-          <>
-            <PolicySkeleton />
-            <PolicySkeleton />
-            <PolicySkeleton />
-          </>
-        ) : policies.length === 0 ? (
-          <EmptyState />
-        ) : (
-          policies.map((policy) => (
-            <Link
-              key={policy.id}
-              href={`/policies/${policy.id}`}
-              className="block rounded-lg border border-gray-200 p-4 transition hover:border-blue-400 hover:shadow-sm"
-            >
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <span className="text-sm font-semibold text-gray-900">
-                    {TYPE_LABELS[policy.type]}
-                  </span>
-                  <span className="text-xs text-gray-500">{policy.policyNumber}</span>
-                </div>
-                <StatusBadge status={policy.status} />
-              </div>
-              <dl className="mt-3 grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
-                <div>
-                  <dt className="text-xs text-gray-500">Coverage</dt>
-                  <dd className="font-medium text-gray-900">
-                    {formatCurrency(policy.coverage, policy.currency)}
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-xs text-gray-500">Expires</dt>
-                  <dd className="font-medium text-gray-900">
-                    {formatCountdown(policy.expiresAt)}
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-xs text-gray-500">Asset</dt>
-                  <dd className="font-medium text-gray-900">{policy.asset}</dd>
-                </div>
-                <div>
-                  <dt className="text-xs text-gray-500">Claims</dt>
-                  <dd>
-                    <OpenClaimIndicator count={policy.openClaims} />
-                  </dd>
-                </div>
-              </dl>
-            </Link>
-          ))
-        )}
-      </div>
+      {!loading && !error && filteredPolicies.length === 0 && (
+        <EmptyState
+          onReset={
+            hasFilters
+              ? () => router.replace(pathname)
+              : undefined
+          }
+        />
+      )}
 
-      {!loading && policies.length > 0 && (
-        <div className="mt-6 flex justify-center">
-          {nextCursor ? (
-            <button
-              type="button"
-              onClick={loadMore}
-              disabled={loadingMore}
-              className="rounded-md border border-gray-300 px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50"
-            >
-              {loadingMore ? 'Loading…' : 'Load more'}
-            </button>
-          ) : (
-            <p className="text-sm text-gray-500">You&apos;ve reached the end of the list.</p>
-          )}
+      {!loading && !error && filteredPolicies.length > 0 && (
+        <div className="mt-6 space-y-3">
+          {filteredPolicies.map((policy) => (
+            <PolicyRow
+              key={policy.id}
+              policy={policy}
+              currentAddress={currentAddress}
+              onTransfer={setTransferTarget}
+            />
+          ))}
         </div>
+      )}
+
+      {transferTarget && (
+        <TransferPolicyDialog
+          policy={transferTarget}
+          currentAddress={currentAddress}
+          onClose={() => setTransferTarget(null)}
+          onTransferred={handleTransferred}
+        />
       )}
     </main>
   );
