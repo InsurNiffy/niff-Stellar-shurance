@@ -280,63 +280,6 @@ export default function ClaimsBoard({
 
   return (
     <div className="grid gap-6 md:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]">
-      <div className="rounded-lg border border-gray-200 bg-white shadow-sm">
-        <div className="border-b border-gray-200 px-4 py-3">
-          <h2 className="text-base font-semibold text-gray-900">Your Claims</h2>
-        </div>
-        {items.length === 0 ? (
-          <p className="px-4 py-6 text-sm text-gray-500">No claims found.</p>
-        ) : (
-          <ul className="divide-y divide-gray-100">
-            {items.map((claim) => {
-              const meta = STATUS_META[claim.status];
-              const isSelected = claim.id === selectedId;
-              return (
-                <li key={claim.id}>
-                  <button
-                    type="button"
-                    onClick={() => setSelectedId(claim.id)}
-                    className={`flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors ${
-                      isSelected ? "bg-blue-50" : "hover:bg-gray-50"
-                    }`}
-                    aria-pressed={isSelected}
-                  >
-                    <span className="min-w-0">
-                      <span className="block truncate text-sm font-medium text-gray-900">
-                        {claim.title ?? `Claim ${claim.id}`}
-                      </span>
-                      {claim.policyNumber && (
-                        <span className="block truncate text-xs text-gray-500">
-                          Policy {claim.policyNumber}
-                        </span>
-                      )}
-                    </span>
-                    <span
-                      className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-medium ${meta.className}`}
-                    >
-                      {meta.label}
-                    </span>
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-        )}
-      </div>
+      <div cl
 
-      <div>
-        {selectedClaim ? (
-          <ClaimStatusTracker
-            claimId={selectedClaim.id}
-            initialStatus={selectedClaim.status}
-            pollIntervalMs={pollIntervalMs}
-          />
-        ) : (
-          <div className="rounded-lg border border-dashed border-gray-300 p-6 text-sm text-gray-500">
-            Select a claim to view its live status.
-          </div>
-        )}
-      </div>
-    </div>
-  );
-}
+/* … truncated 2281 chars — edit only what you need near the top … */

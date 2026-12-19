@@ -157,4 +157,72 @@ export function useClaimStatus({
   };
 }
 
+export type ClaimScreeningOutcome = "pass" | "manual_review" | "reject";
+
+export interface ClaimScreeningRule {
+  id: string;
+  description?: string;
+  /** Predicate evaluated against the submitted claim payload. */
+  when: (claim: Record<string, unknown>) => boolean;
+  /** Outcome applied when the rule matches. */
+  outcome: ClaimScreeningOutcome;
+  /** Optional human-readable reason surfaced to reviewers. */
+  reason?: string;
+}
+
+export interface ClaimScreeningResult {
+  outcome: ClaimScreeningOutcome;
+  /** Status the claim should be routed to after screening. */
+  routedStatus: ClaimStatus;
+  matchedRuleIds: string[];
+  reasons: string[];
+}
+
+export interface ClaimScreeningConfig {
+  rules: ClaimScreeningRule[];
+  /** Outcome used when no rule matches. Defaults to "manual_review". */
+  defaultOutcome?: ClaimScreeningOutcome;
+}
+
+const OUTCOME_TO_STATUS: Record<ClaimScreeningOutcome, ClaimStatus> = {
+  pass: "submitted",
+  manual_review: "under_review",
+  reject: "rejected",
+};
+
+/**
+ * Runs a submitted claim through a configurable rule engine before routing it
+ * to human review. Rules are evaluated in order; the first matching rule wins
+ * so the rule set stays declarative and easy to configure per deployment.
+ */
+export function screenClaim(
+  claim: Record<string, unknown>,
+  config: ClaimScreeningConfig
+): ClaimScreeningResult {
+  const matchedRuleIds: string[] = [];
+  const reasons: string[] = [];
+  let outcome: ClaimScreeningOutcome = config.defaultOutcome ?? "manual_review";
+
+  for (const rule of config.rules) {
+    let matched = false;
+    try {
+      matched = rule.when(claim);
+    } catch {
+      matched = false;
+    }
+    if (!matched) continue;
+    matchedRuleIds.push(rule.id);
+    if (rule.reason) reasons.push(rule.reason);
+    outcome = rule.outcome;
+    break;
+  }
+
+  return {
+    outcome,
+    routedStatus: OUTCOME_TO_STATUS[outcome],
+    matchedRuleIds,
+    reasons,
+  };
+}
+
 export default useClaimStatus;
