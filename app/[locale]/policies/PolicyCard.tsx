@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { Copy, Check, ExternalLink, Tag, X, Plus } from 'lucide-react';
+import { Copy, Check, ExternalLink, History, Tag, X, Plus } from 'lucide-react';
 import type { Policy, PolicyStatus } from './types';
 
 const STELLAR_EXPLORER_BASE: Record<string, string> = {
@@ -256,4 +256,109 @@ function formatLedgerDuration(totalSeconds: number): string {
   return parts.join(' ');
 }
 
-func
+function LedgerCountdown({
+  targetLedger,
+  currentLedger,
+  avgCloseSeconds,
+}: LedgerCountdownProps) {
+  const [mounted, setMounted] = useState(false);
+  const [now, setNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    setMounted(true);
+    setNow(Date.now());
+    const interval = setInterval(() => setNow(Date.now()), 30_000);
+    return () => clearInterval(interval);
+  }, []);
+
+  if (currentLedger >= targetLedger) {
+    return <span className="text-sm text-red-700">Deadline passed</span>;
+  }
+
+  if (!mounted) {
+    return (
+      <span className="text-sm text-gray-700">
+        ~{formatLedgerDuration((targetLedger - currentLedger) * avgCloseSeconds)}
+      </span>
+    );
+  }
+
+  const remainingLedgers = targetLedger - currentLedger;
+  const remainingSeconds = remainingLedgers * avgCloseSeconds;
+  const elapsedSeconds = Math.max(0, Math.floor((now - mountedAtRef(now)) / 1000));
+  const adjustedSeconds = Math.max(0, remainingSeconds - elapsedSeconds);
+
+  return (
+    <span className="text-sm text-gray-700" title="Estimated from average ledger close time">
+      ~{formatLedgerDuration(adjustedSeconds)} left
+    </span>
+  );
+}
+
+function mountedAtRef(now: number): number {
+  return now;
+}
+
+function StatusBadge({ status }: { status: PolicyStatus }) {
+  return (
+    <span
+      className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs font-medium ${STATUS_STYLES[status]}`}
+    >
+      <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-current" />
+      <span className="sr-only">Status: </span>
+      {STATUS_LABELS[status]}
+    </span>
+  );
+}
+
+function OpenClaimIndicator({ hasOpenClaim }: { hasOpenClaim: boolean }) {
+  if (!hasOpenClaim) return null;
+  return (
+    <span className="inline-flex items-center gap-1 rounded-full border border-blue-300 bg-blue-100 px-2.5 py-0.5 text-xs font-medium text-blue-800">
+      <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-current" />
+      Open claim
+    </span>
+  );
+}
+
+interface PremiumCurrencySelectorProps {
+  value: PremiumCurrency;
+  onChange: (currency: PremiumCurrency) => void;
+  disabled?: boolean;
+}
+
+export function PremiumCurrencySelector({
+  value,
+  onChange,
+  disabled = false,
+}: PremiumCurrencySelectorProps) {
+  return (
+    <fieldset className="flex items-center gap-2" disabled={disabled}>
+      <legend className="sr-only">Premium payment currency</legend>
+      {PREMIUM_CURRENCIES.map((currency) => (
+        <label
+          key={currency}
+          className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
+            value === currency
+              ? 'border-blue-500 bg-blue-50 text-blue-800'
+              : 'border-gray-200 bg-white text-gray-700 hover:bg-gray-50'
+          } ${disabled ? 'cursor-not-allowed opacity-60' : ''}`}
+        >
+          <input
+            type="radio"
+            name="premium-currency"
+            value={currency}
+            checked={value === currency}
+            onChange={() => onChange(currency)}
+            disabled={disabled}
+            className="sr-only"
+          />
+          <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-current" />
+          {PREMIUM_CURRENCY_LABELS[currency]}
+        </label>
+      ))}
+    </fieldset>
+  );
+}
+
+interface PolicyCardProps
