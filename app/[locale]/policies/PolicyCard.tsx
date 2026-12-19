@@ -20,6 +20,67 @@ const PREMIUM_CURRENCY_LABELS: Record<PremiumCurrency, string> = {
   USDC: 'USDC (USD Coin)',
 };
 
+/**
+ * Admin-configurable pricing rules for a product.
+ * Rules are data-driven so product admins can adjust pricing without code changes.
+ * When no rules are configured, the base premium is returned unchanged.
+ */
+export interface AgeBracketRule {
+  /** Inclusive minimum age. */
+  minAge: number;
+  /** Inclusive maximum age. */
+  maxAge: number;
+  /** Multiplier applied to the base premium (e.g. 1.2 = +20%). */
+  multiplier: number;
+}
+
+export interface RegionModifierRule {
+  /** Region code (e.g. 'US', 'EU', 'APAC'). */
+  region: string;
+  /** Multiplier applied to the base premium (e.g. 0.9 = -10%). */
+  multiplier: number;
+}
+
+export interface PricingRulesConfig {
+  ageBrackets?: AgeBracketRule[];
+  regionModifiers?: RegionModifierRule[];
+}
+
+/**
+ * Compute the effective premium for a product given admin-configured pricing rules.
+ * Applies the matching age bracket multiplier and region modifier multiplier.
+ * Returns the base premium unchanged when no rules match or none are configured.
+ */
+export function computeEffectivePremium(
+  basePremium: bigint,
+  config: PricingRulesConfig | undefined,
+  context: { age?: number; region?: string },
+): bigint {
+  if (!config) return basePremium;
+
+  let multiplier = 1;
+
+  if (context.age !== undefined && config.ageBrackets) {
+    const bracket = config.ageBrackets.find(
+      (rule) => context.age! >= rule.minAge && context.age! <= rule.maxAge,
+    );
+    if (bracket) multiplier *= bracket.multiplier;
+  }
+
+  if (context.region && config.regionModifiers) {
+    const modifier = config.regionModifiers.find(
+      (rule) => rule.region === context.region,
+    );
+    if (modifier) multiplier *= modifier.multiplier;
+  }
+
+  if (multiplier === 1) return basePremium;
+
+  // Use integer math on minor units to avoid floating-point drift.
+  const scaled = Math.round(multiplier * 1_000_000);
+  return (basePremium * BigInt(scaled)) / 1_000_000n;
+}
+
 function truncateAddress(address: string): string {
   if (address.length <= 8) return address;
   return `${address.slice(0, 4)}…${address.slice(-4)}`;
@@ -259,62 +320,4 @@ export function PremiumCurrencySelector({
   );
 }
 
-interface PolicyCardProps {
-  policy: {
-    id: string;
-    name: string;
-    holder: string;
-    coverage: string;
-    status: string;
-  };
-  network?: string;
-  decimals?: number;
-  locale?: string;
-}
-
-export function PolicyCard({ policy, network = 'testnet', decimals, locale }: PolicyCardProps) {
-  const headingId = `policy-card-${policy.id}-heading`;
-  return (
-    <li
-      className="rounded-lg border border-gray-200 bg-white p-4 shadow-sm md:hidden"
-      aria-labelledby={headingId}
-    >
-      <div className="flex items-start justify-between gap-3">
-        <div>
-          <p id={headingId} className="text-sm font-semibold text-gray-900">
-            {policy.type}
-          </p>
-          <p className="text-xs text-gray-500">{policy.asset}</p>
-        </div>
-        <StatusBadge status={policy.status} />
-      </div>
-      <dl className="mt-2 space-y-1 text-sm">
-        <div className="flex items-center justify-between">
-          <dt className="text-muted-foreground">Holder</dt>
-          <dd>
-            <WalletAddress address={policy.holder} network={network} />
-          </dd>
-        </div>
-        <div className="flex items-center justify-between">
-          <dt className="text-muted-foreground">Coverage</dt>
-          <dd>{policy.coverage}</dd>
-        </div>
-      </dl>
-    </li>
-  );
-}
-
-interface PolicyTableRowProps {
-  policy: Policy;
-  decimals: number;
-  locale: string;
-}
-
-export function PolicyTableRow({ policy, decimals, locale }: PolicyTableRowProps) {
-  return (
-    <tr className="hidden border-b border-gray-100 last:border-0 md:table-row">
-      <td className="px-4 py-3 text-sm text-gray-900">
-        <div className="font-medium">{policy.type}</div>
-        <div className="text-xs text-gray-500">{policy.asset}</div>
-      </td>
-      <td className="p
+interface PolicyCardProps
