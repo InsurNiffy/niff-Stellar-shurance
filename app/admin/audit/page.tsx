@@ -40,6 +40,7 @@ const ACTIONS: AuditAction[] = ['governance', 'voter', 'claim', 'auth'];
 const ASYNC_EXPORT_THRESHOLD = 10000;
 const GRAFANA_DASHBOARD_URL =
   process.env.NEXT_PUBLIC_GRAFANA_DASHBOARD_URL ?? 'https://grafana.example.com/d/observability';
+const DEFAULT_RETENTION_DAYS = Number(process.env.NEXT_PUBLIC_AUDIT_RETENTION_DAYS ?? 365);
 
 function escapeCsvValue(value: string): string {
   if (/[",\n\r]/.test(value)) {
@@ -81,13 +82,41 @@ export default function AdminAuditPage() {
   const [exportJob, setExportJob] = useState<ExportJob | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
   const [isExporting, setIsExporting] = useState(false);
+  const [retentionDays, setRetentionDays] = useState(DEFAULT_RETENTION_DAYS);
+  const [purgedIds, setPurgedIds] = useState<string[]>([]);
+  const [retentionMessage, setRetentionMessage] = useState<string | null>(null);
+
+  const activeAuditLog = useMemo(
+    () => AUDIT_LOG.filter((entry) => !purgedIds.includes(entry.id)),
+    [purgedIds],
+  );
+
+  const retentionCutoff = useMemo(() => {
+    const days = Number.isFinite(retentionDays) && retentionDays > 0 ? retentionDays : DEFAULT_RETENTION_DAYS;
+    return Date.now() - days * 24 * 60 * 60 * 1000;
+  }, [retentionDays]);
+
+  const expiredEntries = useMemo(
+    () => activeAuditLog.filter((entry) => new Date(entry.timestamp).getTime() < retentionCutoff),
+    [activeAuditLog, retentionCutoff],
+  );
+
+  const handlePurgeExpired = () => {
+    if (expiredEntries.length === 0) {
+      setRetentionMessage('No records exceed the configured retention period.');
+      return;
+    }
+    setPurgedIds((prev) => [...prev, ...expiredEntries.map((entry) => entry.id)]);
+    setRetentionMessage(`Purged ${expiredEntries.length} record(s) older than ${retentionDays} day(s).`);
+    setPage(1);
+  };
 
   const filtered = useMemo(() => {
     const actor = actorFilter.trim().toLowerCase();
     const query = searchQuery.trim().toLowerCase();
     const start = startDate ? new Date(`${startDate}T00:00:00`).getTime() : null;
     const end = endDate ? new Date(`${endDate}T23:59:59.999`).getTime() : null;
-    return AUDIT_LOG.filter((entry) => {
+    return activeAuditLog.filter((entry) => {
       const matchesAction = actionFilter === 'all' || entry.action === actionFilter;
       const matchesActor = actor === '' || entry.actor.toLowerCase().includes(actor);
       const matchesQuery =
@@ -100,7 +129,7 @@ export default function AdminAuditPage() {
       const matchesEnd = end === null || ts <= end;
       return matchesAction && matchesActor && matchesQuery && matchesStart && matchesEnd;
     });
-  }, [actionFilter, actorFilter, searchQuery, startDate, endDate]);
+  }, [activeAuditLog, actionFilter, actorFilter, searchQuery, startDate, endDate]);
 
   const claimEntries = useMemo(
     () => filtered.filter((entry) => entry.action === 'claim'),
@@ -204,24 +233,56 @@ export default function AdminAuditPage() {
     <AdminRoleGuard>
       <div className="space-y-6 p-6">
         <div className="flex flex-wrap items-center justify-between gap-4">
-          <h1 className="text-2xl font-semibold">Admin Audit</h1>
+          <h1 className="text-2xl font-semibold">Audit Log</h1>
           <a
             href={GRAFANA_DASHBOARD_URL}
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex items-center rounded-md border border-gray-300 px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50"
+            className="rounded border px-3 py-1.5 text-sm"
           >
             Open Grafana Dashboard
           </a>
         </div>
 
+        <section className="rounded border p-4">
+          <div className="flex flex-wrap items-end gap-4">
+            <div>
+              <label htmlFor="retention-days" className="block text-sm font-medium">
+                Retention period (days)
+              </label>
+              <input
+                id="retention-days"
+                type="number"
+                min={1}
+                value={retentionDays}
+                onChange={(e) => setRetentionDays(Number(e.target.value))}
+                className="mt-1 w-32 rounded border px-2 py-1"
+              />
+            </div>
+            <button
+              type="button"
+              onClick={handlePurgeExpired}
+              disabled={expiredEntries.length === 0}
+              className="rounded border px-3 py-1.5 text-sm disabled:opacity-50"
+            >
+              Purge {expiredEntries.length} expired record(s)
+            </button>
+          </div>
+          {retentionMessage && (
+            <p className="mt-2 text-sm text-gray-600">{retentionMessage}</p>
+          )}
+        </section>
+
         <div className="flex flex-wrap items-end gap-4">
-          <label className="flex flex-col text-sm">
-            <span className="mb-1 font-medium">Action</span>
+          <div>
+            <label htmlFor="action-filter" className="block text-sm font-medium">
+              Action
+            </label>
             <select
+              id="action-filter"
               value={actionFilter}
               onChange={(e) => handleActionChange(e.target.value as AuditAction | 'all')}
-              className="rounded-md border border-gray-300 px-2 py-1"
+              className="mt-1 rounded border px-2 py-1"
             >
               <option value="all">All</option>
               {ACTIONS.map((action) => (
@@ -230,195 +291,151 @@ export default function AdminAuditPage() {
                 </option>
               ))}
             </select>
-          </label>
-
-          <label className="flex flex-col text-sm">
-            <span className="mb-1 font-medium">Actor</span>
+          </div>
+          <div>
+            <label htmlFor="actor-filter" className="block text-sm font-medium">
+              Actor
+            </label>
             <input
-              type="text"
+              id="actor-filter"
               value={actorFilter}
               onChange={(e) => handleActorChange(e.target.value)}
-              placeholder="Filter by actor"
-              className="rounded-md border border-gray-300 px-2 py-1"
+              className="mt-1 rounded border px-2 py-1"
             />
-          </label>
-
-          <label className="flex flex-col text-sm">
-            <span className="mb-1 font-medium">Search</span>
+          </div>
+          <div>
+            <label htmlFor="search-query" className="block text-sm font-medium">
+              Search
+            </label>
             <input
-              type="text"
+              id="search-query"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search audit log"
-              className="rounded-md border border-gray-300 px-2 py-1"
+              className="mt-1 rounded border px-2 py-1"
             />
-          </label>
-
-          <label className="flex flex-col text-sm">
-            <span className="mb-1 font-medium">Start date</span>
+          </div>
+          <div>
+            <label htmlFor="start-date" className="block text-sm font-medium">
+              Start date
+            </label>
             <input
+              id="start-date"
               type="date"
               value={startDate}
               onChange={(e) => handleStartDateChange(e.target.value)}
-              className="rounded-md border border-gray-300 px-2 py-1"
+              className="mt-1 rounded border px-2 py-1"
             />
-          </label>
-
-          <label className="flex flex-col text-sm">
-            <span className="mb-1 font-medium">End date</span>
+          </div>
+          <div>
+            <label htmlFor="end-date" className="block text-sm font-medium">
+              End date
+            </label>
             <input
+              id="end-date"
               type="date"
               value={endDate}
               onChange={(e) => handleEndDateChange(e.target.value)}
-              className="rounded-md border border-gray-300 px-2 py-1"
+              className="mt-1 rounded border px-2 py-1"
             />
-          </label>
-
+          </div>
           <button
             type="button"
             onClick={handleExport}
             disabled={isExporting}
-            className="rounded-md bg-blue-600 px-3 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50"
+            className="rounded border px-3 py-1.5 text-sm disabled:opacity-50"
           >
-            {isExporting ? 'Exporting…' : 'Export audit log'}
+            {isExporting ? 'Exporting…' : 'Export'}
           </button>
-
           <button
             type="button"
             onClick={handleExportClaims}
-            className="rounded-md border border-gray-300 px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50"
+            className="rounded border px-3 py-1.5 text-sm"
           >
             Export claims CSV
           </button>
         </div>
 
-        {exportError && (
-          <p className="text-sm text-red-600" role="alert">
-            {exportError}
+        {exportError && <p className="text-sm text-red-600">{exportError}</p>}
+        {exportJob && (
+          <p className="text-sm text-gray-600">
+            Export job {exportJob.jobId}: {exportJob.status}
+            {exportJob.downloadUrl && (
+              <>
+                {' '}
+                <a href={exportJob.downloadUrl} className="underline">
+                  Download
+                </a>
+              </>
+            )}
           </p>
         )}
 
-        {exportJob && (
-          <div className="rounded-md border border-gray-200 p-3 text-sm">
-            <p>
-              Export job <span className="font-mono">{exportJob.jobId}</span> — status:{' '}
-              <span className="font-medium">{exportJob.status}</span>
-            </p>
-            {exportJob.downloadUrl && (
-              <a
-                href={exportJob.downloadUrl}
-                className="text-blue-600 underline"
-                download
-              >
-                Download export
-              </a>
-            )}
-          </div>
-        )}
-
-        <div className="overflow-x-auto rounded-md border border-gray-200">
-          <table className="min-w-full divide-y divide-gray-200 text-sm">
-            <thead className="bg-gray-50">
-              <tr>
-                <th className="px-3 py-2 text-left font-medium">Timestamp</th>
-                <th className="px-3 py-2 text-left font-medium">Actor</th>
-                <th className="px-3 py-2 text-left font-medium">Action</th>
-                <th className="px-3 py-2 text-left font-medium">Detail</th>
+        <table className="w-full text-left text-sm">
+          <thead>
+            <tr>
+              <th className="py-2">Timestamp</th>
+              <th className="py-2">Actor</th>
+              <th className="py-2">Action</th>
+              <th className="py-2">Detail</th>
+            </tr>
+          </thead>
+          <tbody>
+            {pageEntries.map((entry) => (
+              <tr key={entry.id} className="border-t">
+                <td className="py-2">{entry.timestamp}</td>
+                <td className="py-2">{entry.actor}</td>
+                <td className="py-2">{entry.action}</td>
+                <td className="py-2">{entry.detail}</td>
               </tr>
-            </thead>
-            <tbody className="divide-y divide-gray-100">
-              {pageEntries.map((entry) => (
-                <tr key={entry.id}>
-                  <td className="px-3 py-2 whitespace-nowrap">{entry.timestamp}</td>
-                  <td className="px-3 py-2">{entry.actor}</td>
-                  <td className="px-3 py-2">{entry.action}</td>
-                  <td className="px-3 py-2">{entry.detail}</td>
-                </tr>
-              ))}
-              {pageEntries.length === 0 && (
-                <tr>
-                  <td colSpan={4} className="px-3 py-4 text-center text-gray-500">
-                    No audit entries match the current filters.
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
+            ))}
+          </tbody>
+        </table>
 
-        <div className="flex items-center justify-between text-sm">
-          <span>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setPage((p) => Math.max(1, p - 1))}
+            disabled={currentPage <= 1}
+            className="rounded border px-2 py-1 text-sm disabled:opacity-50"
+          >
+            Previous
+          </button>
+          <span className="text-sm">
             Page {currentPage} of {totalPages}
           </span>
-          <div className="flex gap-2">
-            <button
-              type="button"
-              onClick={() => setPage((p) => Math.max(1, p - 1))}
-              disabled={currentPage <= 1}
-              className="rounded-md border border-gray-300 px-3 py-1 disabled:opacity-50"
-            >
-              Previous
-            </button>
-            <button
-              type="button"
-              onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-              disabled={currentPage >= totalPages}
-              className="rounded-md border border-gray-300 px-3 py-1 disabled:opacity-50"
-            >
-              Next
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+            disabled={currentPage >= totalPages}
+            className="rounded border px-2 py-1 text-sm disabled:opacity-50"
+          >
+            Next
+          </button>
         </div>
 
-        <div className="space-y-3">
+        <section className="rounded border p-4">
           <div className="flex flex-wrap items-end gap-4">
-            <h2 className="text-lg font-semibold">Revenue</h2>
-            <label className="flex flex-col text-sm">
-              <span className="mb-1 font-medium">Product</span>
+            <div>
+              <label htmlFor="product-filter" className="block text-sm font-medium">
+                Product
+              </label>
               <select
+                id="product-filter"
                 value={productFilter}
                 onChange={(e) => setProductFilter(e.target.value as ProductType | 'all')}
-                className="rounded-md border border-gray-300 px-2 py-1"
+                className="mt-1 rounded border px-2 py-1"
               >
                 <option value="all">All</option>
-                {PRODUCT_TYPES.map((type) => (
-                  <option key={type} value={type}>
-                    {type}
+                {PRODUCT_TYPES.map((product) => (
+                  <option key={product} value={product}>
+                    {product}
                   </option>
                 ))}
               </select>
-            </label>
-            <span className="text-sm font-medium">Total: {revenueTotal}</span>
+            </div>
+            <p className="text-sm font-medium">Total revenue: {revenueTotal}</p>
           </div>
-
-          <div className="overflow-x-auto rounded-md border border-gray-200">
-            <table className="min-w-full divide-y divide-gray-200 text-sm">
-              <thead className="bg-gray-50">
-                <tr>
-                  <th className="px-3 py-2 text-left font-medium">Date</th>
-                  <th className="px-3 py-2 text-left font-medium">Product</th>
-                  <th className="px-3 py-2 text-left font-medium">Amount</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-gray-100">
-                {filteredRevenue.map((record) => (
-                  <tr key={record.id}>
-                    <td className="px-3 py-2 whitespace-nowrap">{record.date}</td>
-                    <td className="px-3 py-2">{record.productType}</td>
-                    <td className="px-3 py-2">{record.amount}</td>
-                  </tr>
-                ))}
-                {filteredRevenue.length === 0 && (
-                  <tr>
-                    <td colSpan={3} className="px-3 py-4 text-center text-gray-500">
-                      No revenue records match the current filters.
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          </div>
-        </div>
+        </section>
       </div>
     </AdminRoleGuard>
   );

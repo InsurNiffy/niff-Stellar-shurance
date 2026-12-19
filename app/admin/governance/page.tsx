@@ -6,7 +6,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
-import { ExternalLink, Shield, AlertTriangle, CheckCircle2, Clock } from "lucide-react";
+import { ExternalLink, Shield, AlertTriangle, CheckCircle2, Clock, Trash2 } from "lucide-react";
 
 interface GovernanceStats {
   totalProposals: number;
@@ -26,11 +26,23 @@ interface RecentProposal {
   votesAgainst: number;
 }
 
+interface RetentionSummary {
+  retentionDays: number;
+  cutoffDate: string;
+  eligibleCount: number;
+  eligibleByType: Record<string, number>;
+}
+
 export default function AdminGovernancePage() {
   const [stats, setStats] = useState<GovernanceStats | null>(null);
   const [proposals, setProposals] = useState<RecentProposal[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [retention, setRetention] = useState<RetentionSummary | null>(null);
+  const [retentionLoading, setRetentionLoading] = useState(true);
+  const [retentionError, setRetentionError] = useState<string | null>(null);
+  const [purging, setPurging] = useState(false);
+  const [purgeMessage, setPurgeMessage] = useState<string | null>(null);
 
   const grafanaUrl = process.env.NEXT_PUBLIC_GRAFANA_URL;
 
@@ -61,6 +73,57 @@ export default function AdminGovernancePage() {
 
     fetchGovernanceData();
   }, []);
+
+  useEffect(() => {
+    async function fetchRetentionSummary() {
+      try {
+        setRetentionLoading(true);
+        const res = await fetch("/api/admin/retention/summary");
+        if (!res.ok) {
+          throw new Error("Failed to load retention summary");
+        }
+        const data = await res.json();
+        setRetention(data);
+      } catch (err) {
+        setRetentionError(err instanceof Error ? err.message : "Unknown error");
+      } finally {
+        setRetentionLoading(false);
+      }
+    }
+
+    fetchRetentionSummary();
+  }, []);
+
+  async function handlePurge() {
+    if (!retention || retention.eligibleCount === 0) return;
+    const confirmed = window.confirm(
+      `Permanently purge ${retention.eligibleCount} record(s) older than ${retention.retentionDays} days? This cannot be undone.`
+    );
+    if (!confirmed) return;
+
+    try {
+      setPurging(true);
+      setPurgeMessage(null);
+      const res = await fetch("/api/admin/retention/purge", {
+        method: "POST",
+      });
+      if (!res.ok) {
+        throw new Error("Failed to purge expired records");
+      }
+      const result = await res.json();
+      setPurgeMessage(
+        `Purged ${result.purgedCount ?? 0} record(s) older than the retention period.`
+      );
+      const summaryRes = await fetch("/api/admin/retention/summary");
+      if (summaryRes.ok) {
+        setRetention(await summaryRes.json());
+      }
+    } catch (err) {
+      setRetentionError(err instanceof Error ? err.message : "Unknown error");
+    } finally {
+      setPurging(false);
+    }
+  }
 
   const statusIcon = (status: RecentProposal["status"]) => {
     switch (status) {
@@ -154,6 +217,82 @@ export default function AdminGovernancePage() {
           </CardContent>
         </Card>
       </div>
+
+      <Card>
+        <CardHeader className="flex flex-row items-center justify-between space-y-0">
+          <div>
+            <CardTitle>Data Retention Policy</CardTitle>
+            <p className="text-sm text-muted-foreground">
+              Identify and purge records older than the configured retention period.
+            </p>
+          </div>
+          <Button
+            variant="destructive"
+            onClick={handlePurge}
+            disabled={
+              purging ||
+              retentionLoading ||
+              !retention ||
+              retention.eligibleCount === 0
+            }
+          >
+            <Trash2 className="mr-2 h-4 w-4" />
+            {purging ? "Purging..." : "Purge Expired Records"}
+          </Button>
+        </CardHeader>
+        <CardContent>
+          {retentionError && (
+            <div className="mb-3 flex items-center gap-2 text-sm text-destructive">
+              <AlertTriangle className="h-4 w-4" />
+              <span>{retentionError}</span>
+            </div>
+          )}
+          {purgeMessage && (
+            <div className="mb-3 flex items-center gap-2 text-sm text-green-600">
+              <CheckCircle2 className="h-4 w-4" />
+              <span>{purgeMessage}</span>
+            </div>
+          )}
+          {retentionLoading ? (
+            <Skeleton className="h-16 w-full" />
+          ) : retention ? (
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center gap-4 text-sm">
+                <span>
+                  Retention period:{" "}
+                  <strong>{retention.retentionDays} days</strong>
+                </span>
+                <span>
+                  Cutoff date:{" "}
+                  <strong>
+                    {new Date(retention.cutoffDate).toLocaleDateString()}
+                  </strong>
+                </span>
+                <Badge
+                  variant={retention.eligibleCount > 0 ? "destructive" : "secondary"}
+                >
+                  {retention.eligibleCount} record(s) eligible for purge
+                </Badge>
+              </div>
+              {Object.keys(retention.eligibleByType ?? {}).length > 0 && (
+                <ul className="flex flex-wrap gap-2">
+                  {Object.entries(retention.eligibleByType).map(([type, count]) => (
+                    <li key={type}>
+                      <Badge variant="outline">
+                        {type}: {count}
+                      </Badge>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          ) : (
+            <p className="text-sm text-muted-foreground">
+              No retention data available.
+            </p>
+          )}
+        </CardContent>
+      </Card>
 
       <Card>
         <CardHeader>
