@@ -28,10 +28,25 @@ const DEFAULT_CONFIG: PricingRulesConfig = {
 
 const STORAGE_KEY = "pricing-rules-config";
 
-function loadConfig(): PricingRulesConfig {
+function getTenantScope(): string {
+  if (typeof window === "undefined") return "default";
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const tenant = params.get("tenant") || window.localStorage.getItem("tenant-id");
+    return tenant && tenant.trim() ? tenant.trim() : "default";
+  } catch {
+    return "default";
+  }
+}
+
+function scopedStorageKey(tenant: string) {
+  return `${STORAGE_KEY}:${tenant}`;
+}
+
+function loadConfig(tenant: string): PricingRulesConfig {
   if (typeof window === "undefined") return DEFAULT_CONFIG;
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
+    const raw = window.localStorage.getItem(scopedStorageKey(tenant));
     if (!raw) return DEFAULT_CONFIG;
     const parsed = JSON.parse(raw) as Partial<PricingRulesConfig>;
     return {
@@ -43,10 +58,10 @@ function loadConfig(): PricingRulesConfig {
   }
 }
 
-function saveConfig(config: PricingRulesConfig) {
+function saveConfig(tenant: string, config: PricingRulesConfig) {
   if (typeof window === "undefined") return;
   try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(config));
+    window.localStorage.setItem(scopedStorageKey(tenant), JSON.stringify(config));
   } catch {
     // ignore storage failures
   }
@@ -86,7 +101,8 @@ export function applyPricingRules(
 }
 
 export default function GovernancePage() {
-  const [config, setConfig] = useState<PricingRulesConfig>(() => loadConfig());
+  const [tenant] = useState<string>(() => getTenantScope());
+  const [config, setConfig] = useState<PricingRulesConfig>(() => loadConfig(tenant));
   const [ageLabel, setAgeLabel] = useState("");
   const [minAge, setMinAge] = useState("0");
   const [maxAge, setMaxAge] = useState("17");
@@ -96,7 +112,7 @@ export default function GovernancePage() {
 
   const updateConfig = (next: PricingRulesConfig) => {
     setConfig(next);
-    saveConfig(next);
+    saveConfig(tenant, next);
   };
 
   const addAgeBracket = () => {
@@ -274,8 +290,8 @@ export default function GovernancePage() {
       </section>
 
       {!hasRules && (
-        <p className="mt-6 text-sm text-gray-500">
-          No custom pricing rules configured. Default product pricing applies.
+        <p className="mt-8 text-sm text-gray-500">
+          No pricing rules configured for tenant <span className="font-medium">{tenant}</span>.
         </p>
       )}
     </main>
