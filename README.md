@@ -471,3 +471,6 @@ Step-by-step response procedures for the top 10 likely production incidents.
 
 <!-- handsoff-issue-2067 -->
 - #2067: bug: incorrect sequence number error on rapid consecutive transactions
+
+<!-- handsoff-issue-2026 -->
+- #2026: perf: cache policy list responses in Redis with 60s TTL

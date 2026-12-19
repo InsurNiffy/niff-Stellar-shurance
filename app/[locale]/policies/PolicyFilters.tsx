@@ -8,6 +8,38 @@ export const POLICY_STATUSES: PolicyStatus[] = ['Active', 'Expired', 'Terminated
 
 export type PolicyView = 'list' | 'history';
 
+export const GRACE_PERIOD_MIN_DAYS = 7;
+export const GRACE_PERIOD_MAX_DAYS = 30;
+export const DEFAULT_GRACE_PERIOD_DAYS = 7;
+
+export type GracePeriodConfig = Record<string, number>;
+
+export function clampGracePeriodDays(days: number): number {
+  if (!Number.isFinite(days)) return DEFAULT_GRACE_PERIOD_DAYS;
+  return Math.min(GRACE_PERIOD_MAX_DAYS, Math.max(GRACE_PERIOD_MIN_DAYS, Math.round(days)));
+}
+
+export function getGracePeriodDays(
+  config: GracePeriodConfig | undefined,
+  productType: string,
+): number {
+  const configured = config?.[productType];
+  if (configured === undefined) return DEFAULT_GRACE_PERIOD_DAYS;
+  return clampGracePeriodDays(configured);
+}
+
+export function isPolicyLapsed(
+  expiresAt: Date | string,
+  productType: string,
+  config?: GracePeriodConfig,
+  now: Date = new Date(),
+): boolean {
+  const expiry = expiresAt instanceof Date ? expiresAt : new Date(expiresAt);
+  const graceDays = getGracePeriodDays(config, productType);
+  const lapseAt = new Date(expiry.getTime() + graceDays * 24 * 60 * 60 * 1000);
+  return now.getTime() > lapseAt.getTime();
+}
+
 interface PolicyFiltersProps {
   status: PolicyStatus | 'All';
   onChange: (status: PolicyStatus | 'All') => void;

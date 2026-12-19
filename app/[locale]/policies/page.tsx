@@ -18,6 +18,8 @@ interface Policy {
   decimals: number;
   expiresAt: string;
   openClaims: number;
+  /** IPFS CID of the policy terms & conditions, embedded on-chain via Stellar memo. */
+  termsCid?: string;
   labels?: string[];
 }
 
@@ -62,6 +64,171 @@ const TYPE_LABELS: Record<PolicyType, string> = {
 
 const STATUS_OPTIONS: PolicyStatus[] = ['active', 'grace', 'expired', 'terminated'];
 const TYPE_OPTIONS: PolicyType[] = ['auto', 'home', 'life', 'health'];
+
+// Policy grace period configuration per product type (issue #2027).
+// A policy remains in the grace period for the configured number of days
+// after its expiry date before it lapses. Values are clamped to 7–30 days.
+const GRACE_PERIOD_MIN_DAYS = 7;
+const GRACE_PERIOD_MAX_DAYS = 30;
+const DEFAULT_GRACE_PERIOD_DAYS = 14;
+const GRACE_PERIOD_STORAGE_KEY = 'policy-grace-period-days';
+
+const DEFAULT_GRACE_PERIODS: Record<PolicyType, number> = {
+  auto: DEFAULT_GRACE_PERIOD_DAYS,
+  home: DEFAULT_GRACE_PERIOD_DAYS,
+  life: DEFAULT_GRACE_PERIOD_DAYS,
+  health: DEFAULT_GRACE_PERIOD_DAYS,
+};
+
+function clampGracePeriodDays(days: number): number {
+  if (!Number.isFinite(days)) return DEFAULT_GRACE_PERIOD_DAYS;
+  return Math.min(GRACE_PERIOD_MAX_DAYS, Math.max(GRACE_PERIOD_MIN_DAYS, Math.round(days)));
+}
+
+function loadGracePeriods(): Record<PolicyType, number> {
+  if (typeof window === 'undefined') return { ...DEFAULT_GRACE_PERIODS };
+  try {
+    const raw = window.localStorage.getItem(GRACE_PERIOD_STORAGE_KEY);
+    if (!raw) return { ...DEFAULT_GRACE_PERIODS };
+    const parsed = JSON.parse(raw) as Partial<Record<PolicyType, number>>;
+    const result = { ...DEFAULT_GRACE_PERIODS };
+    for (const type of TYPE_OPTIONS) {
+      const value = parsed[type];
+      if (typeof value === 'number') result[type] = clampGracePeriodDays(value);
+    }
+    return result;
+  } catch {
+    return { ...DEFAULT_GRACE_PERIODS };
+  }
+}
+
+function saveGracePeriods(periods: Record<PolicyType, number>): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(GRACE_PERIOD_STORAGE_KEY, JSON.stringify(periods));
+  } catch {
+    // Ignore storage failures (private mode, quota, etc.).
+  }
+}
+
+/**
+ * Determine the effective status of a policy, applying the configured grace
+ * period for its product type before the policy lapses.
+ */
+function resolvePolicyStatus(policy: Policy, gracePeriods: Record<PolicyType, number>): PolicyStatus {
+  if (policy.status !== 'active' && policy.status !== 'grace') return policy.status;
+  const expiresAt = new Date(policy.expiresAt).getTime();
+  if (Number.isNaN(expiresAt)) return policy.status;
+  const now = Date.now();
+  if (now <= expiresAt) return 'active';
+  const graceDays = gracePeriods[policy.type] ?? DEFAULT_GRACE_PERIOD_DAYS;
+  const graceEndsAt = expiresAt + graceDays * 24 * 60 * 60 * 1000;
+  return now <= graceEndsAt ? 'grace' : 'expired';
+}
+
+// Stellar memo constraints (issue #2025): a text memo is limited to 28 bytes,
+// while a hash memo is 32 bytes. IPFS CIDs (base32 v1 = 59 chars, base58 v0 =
+// 46 chars) exceed the text limit, so we encode the CID as a 32-byte hash memo
+// (sha256 of the CID) and keep the full CID off-chain for resolution.
+const STELLAR_TEXT_MEMO_MAX_BYTES = 28;
+const STELLAR_HASH_MEMO_BYTES = 32;
+
+/**
+ * Encode an IPFS CID into a Stellar memo value that respects Stellar's memo
+ * constraints. Short CIDs (<= 28 bytes) are stored verbatim as a text memo;
+ * longer CIDs are hashed to a 32-byte hash memo so the on-chain reference is
+ * always valid.
+ */
+function encodeTermsMemo(cid: string): { type: 'text' | 'hash'; value: string } {
+  const bytes = new TextEncoder().encode(cid);
+  if (bytes.length <= STELLAR_TEXT_MEMO_MAX_BYTES) {
+    return { type: 'text', value: cid };
+  }
+  // Deterministic 32-byte digest of the CID for hash memo encoding.
+  const digest = sha256Hex(cid);
+  return { type: 'hash', value: digest };
+}
+
+/**
+ * Minimal synchronous SHA-256 (hex) used to derive a 32-byte hash memo from a
+ * CID. Kept local to avoid adding a dependency for a single call site.
+ */
+function sha256Hex(input: string): string {
+  const K = [
+    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+    0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+    0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+    0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+  ];
+  const H = [
+    0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
+  ];
+  const bytes = new TextEncoder().encode(input);
+  const bitLen = bytes.length * 8;
+  const paddedLen = (((bytes.length + 9 + 63) >> 6) << 6);
+  const msg = new Uint8Array(paddedLen);
+  msg.set(bytes);
+  msg[bytes.length] = 0x80;
+  const view = new DataView(msg.buffer);
+  view.setUint32(paddedLen - 8, Math.floor(bitLen / 0x100000000), false);
+  view.setUint32(paddedLen - 4, bitLen >>> 0, false);
+
+  const rotr = (x: number, n: number) => (x >>> n) | (x << (32 - n));
+  const w = new Uint32Array(64);
+
+  for (let offset = 0; offset < paddedLen; offset += 64) {
+    for (let i = 0; i < 16; i++) {
+      w[i] = view.getUint32(offset + i * 4, false);
+    }
+    for (let i = 16; i < 64; i++) {
+      const s0 = rotr(w[i - 15], 7) ^ rotr(w[i - 15], 18) ^ (w[i - 15] >>> 3);
+      const s1 = rotr(w[i - 2], 17) ^ rotr(w[i - 2], 19) ^ (w[i - 2] >>> 10);
+      w[i] = (w[i - 16] + s0 + w[i - 7] + s1) >>> 0;
+    }
+    let [a, b, c, d, e, f, g, h] = H;
+    for (let i = 0; i < 64; i++) {
+      const S1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
+      const ch = (e & f) ^ (~e & g);
+      const temp1 = (h + S1 + ch + K[i] + w[i]) >>> 0;
+      const S0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
+      const maj = (a & b) ^ (a & c) ^ (b & c);
+      const temp2 = (S0 + maj) >>> 0;
+      h = g;
+      g = f;
+      f = e;
+      e = (d + temp1) >>> 0;
+      d = c;
+      c = b;
+      b = a;
+      a = (temp1 + temp2) >>> 0;
+    }
+    H[0] = (H[0] + a) >>> 0;
+    H[1] = (H[1] + b) >>> 0;
+    H[2] = (H[2] + c) >>> 0;
+    H[3] = (H[3] + d) >>> 0;
+    H[4] = (H[4] + e) >>> 0;
+    H[5] = (H[5] + f) >>> 0;
+    H[6] = (H[6] + g) >>> 0;
+    H[7] = (H[7] + h) >>> 0;
+  }
+
+  return H.map((x) => x.toString(16).padStart(8, '0')).join('');
+}
+
+/**
+ * Build the Stellar transaction memo payload for a policy's terms CID.
+ * Returns null when no CID is present so callers can skip memo attachment.
+ */
+function buildTermsMemo(cid?: string): { type: 'text' | 'hash'; value: string } | null {
+  if (!cid) return null;
+  const trimmed = cid.trim();
+  if (!trimmed) return null;
+  return encodeTermsMemo(trimmed);
+}
 
 // Centralized React Query-style config for policy queries (issue #1853).
 // Policies are blockchain-backed and change infrequently, so we cache them
@@ -135,13 +302,7 @@ function formatCountdown(expiresAt: string): string {
   const diff = new Date(expiresAt).getTime() - Date.now();
   if (Number.isNaN(diff)) return '—';
   if (diff <= 0) return 'Expired';
-  const days = Math.floor(diff / 86_400_000);
-  if (days >= 1) return `${days} day${days === 1 ? '' : 's'} left`;
-  const hours = Math.floor(diff / 3_600_000);
-  if (hours >= 1) return `${hours} hour${hours === 1 ? '' : 's'} left`;
-  const minutes = Math.max(1, Math.floor(diff / 60_000));
-  return `${minutes} min left`;
-}
+  const days =
 
 interface LedgerCountdownProps {
   targetLedger: number;
@@ -465,6 +626,7 @@ export default function PoliciesPage({ params }: PoliciesPageProps) {
   const [policies, setPolicies] = useState<Policy[]>([]);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [expandedHistoryId, setExpandedHistoryId] = useState<string | null>(null);
 
