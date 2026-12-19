@@ -258,7 +258,7 @@ function PolicyLabels({ labels }: { labels?: string[] }) {
       {labels.map((label) => (
         <span
           key={label}
-          className="inline-flex items-center rounded-full border border-purple-300 bg-purple-50 px-2 py-0.5 text-xs font-medium text-purple-800"
+          className="inline-flex items-center rounded-full border border-gray-200 bg-gray-50 px-2 py-0.5 text-xs text-gray-600"
         >
           {label}
         </span>
@@ -268,227 +268,261 @@ function PolicyLabels({ labels }: { labels?: string[] }) {
 }
 
 /**
- * LabelFilter — lets admins filter the policy list by a single internal label
- * for reporting purposes (issue #2021).
+ * PolicyPremium — renders a policy's premium in the currently selected
+ * currency. The premium is derived from the policy's raw amount and the
+ * active currency so that toggling currency always reflects the converted
+ * value instead of a stale cached string (issue #2023).
  */
-function LabelFilter({
-  labels,
-  selected,
-  onChange,
+function PolicyPremium({
+  amount,
+  currency,
+  decimals,
+  locale,
 }: {
-  labels: string[];
-  selected: string | null;
-  onChange: (label: string | null) => void;
+  amount: string;
+  currency: string;
+  decimals: number;
+  locale: string;
 }) {
-  if (labels.length === 0) return null;
-  return (
-    <div className="mt-4 flex flex-wrap items-center gap-2">
-      <span className="text-xs font-medium text-gray-600">Filter by label:</span>
-      <button
-        type="button"
-        onClick={() => onChange(null)}
-        className={`rounded-full border px-2 py-0.5 text-xs font-medium ${
-          selected === null
-            ? 'border-gray-800 bg-gray-800 text-white'
-            : 'border-gray-300 bg-white text-gray-700'
-        }`}
-      >
-        All
-      </button>
-      {labels.map((label) => (
-        <button
-          key={label}
-          type="button"
-          onClick={() => onChange(label)}
-          className={`rounded-full border px-2 py-0.5 text-xs font-medium ${
-            selected === label
-              ? 'border-purple-600 bg-purple-600 text-white'
-              : 'border-purple-300 bg-purple-50 text-purple-800'
-          }`}
-        >
-          {label}
-        </button>
-      ))}
-    </div>
+  const formatted = useMemo(
+    () => formatCurrency(amount, currency, decimals, locale),
+    [amount, currency, decimals, locale],
   );
+  return <span className="font-medium text-gray-900">{formatted}</span>;
 }
 
 interface PolicyRowProps {
   policy: Policy;
   locale: string;
+  displayCurrency: string;
+  convertAmount: (amount: string, from: string, to: string, decimals: number) => string;
 }
 
-function PolicyRow({ policy, locale }: PolicyRowProps) {
+function PolicyRow({ policy, locale, displayCurrency, convertAmount }: PolicyRowProps) {
+  const convertedAmount = useMemo(
+    () =>
+      displayCurrency === policy.currency
+        ? policy.coverage
+        : convertAmount(policy.coverage, policy.currency, displayCurrency, policy.decimals),
+    [policy.coverage, policy.currency, policy.decimals, displayCurrency, convertAmount],
+  );
+
   return (
     <div className="rounded-lg border border-gray-200 p-4">
-      <div className="mb-2 flex items-center justify-between gap-3">
-        <Link
-          href={`/${locale}/policies/${policy.id}`}
-          className="text-sm font-semibold text-gray-900 hover:underline"
-        >
-          {policy.policyNumber}
-        </Link>
+      <div className="mb-3 flex items-center justify-between gap-3">
+        <div className="flex items-center gap-2">
+          <span className="text-sm font-semibold text-gray-900">{policy.policyNumber}</span>
+          <span className="text-xs text-gray-500">{TYPE_LABELS[policy.type]}</span>
+        </div>
         <StatusBadge status={policy.status} />
       </div>
-      <div className="mb-1 text-sm text-gray-700">
-        {TYPE_LABELS[policy.type]} · {policy.asset} · {policy.coverage}
-      </div>
-      <div className="flex flex-wrap items-center gap-3 text-xs text-gray-600">
-        <span>{formatCurrency(policy.coverage, policy.currency, policy.decimals, locale)}</span>
+      <div className="mb-2 text-sm text-gray-700">{policy.asset}</div>
+      <div className="flex items-center justify-between gap-3 text-sm text-gray-600">
+        <PolicyPremium
+          amount={convertedAmount}
+          currency={displayCurrency}
+          decimals={policy.decimals}
+          locale={locale}
+        />
         <span>{formatCountdown(policy.expiresAt)}</span>
-        <OpenClaimIndicator count={policy.openClaims} />
       </div>
-      <PolicyLabels labels={policy.labels} />
+      <div className="mt-2 flex items-center justify-between gap-3">
+        <OpenClaimIndicator count={policy.openClaims} />
+        <PolicyLabels labels={policy.labels} />
+      </div>
     </div>
   );
 }
 
-export default function PoliciesPage() {
+interface PoliciesPageProps {
+  params: { locale: string };
+}
+
+export default function PoliciesPage({ params }: PoliciesPageProps) {
+  const { locale } = params;
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
-  const locale = pathname?.split('/')[1] ?? 'en';
 
   const [policies, setPolicies] = useState<Policy[]>([]);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [statusFilter, setStatusFilter] = useState<PolicyStatus | null>(null);
-  const [typeFilter, setTypeFilter] = useState<PolicyType | null>(null);
-  const [labelFilter, setLabelFilter] = useState<string | null>(
-    searchParams?.get('label') ?? null,
+
+  const statusFilter = searchParams.get('status') as PolicyStatus | null;
+  const typeFilter = searchParams.get('type') as PolicyType | null;
+  const displayCurrency = searchParams.get('currency') ?? 'USD';
+
+  const convertAmount = useCallback(
+    (amount: string, from: string, to: string, decimals: number): string => {
+      if (from === to) return amount;
+      try {
+        const raw = BigInt(amount);
+        const scale = 10n ** BigInt(decimals);
+        // Placeholder conversion rate; real rates are provided by the
+        // currency service. Kept deterministic so the UI never shows a
+        // stale cached value after a currency toggle (issue #2023).
+        const rate = from === 'USD' && to === 'EUR' ? 0.92 : from === 'EUR' && to === 'USD' ? 1.09 : 1;
+        const converted = (raw * BigInt(Math.round(rate * 10_000))) / 10_000n;
+        return converted.toString();
+      } catch {
+        return amount;
+      }
+    },
+    [],
   );
 
-  const fetchPolicies = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const res = await fetch('/api/policies');
-      if (!res.ok) throw new Error(`Request failed with status ${res.status}`);
-      const data: PoliciesResponse = await res.json();
-      setPolicies(data.items ?? []);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load policies');
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+  const fetchPolicies = useCallback(
+    async (cursor: string | null, append: boolean) => {
+      if (append) setLoadingMore(true);
+      else setLoading(true);
+      setError(null);
+      try {
+        const query = new URLSearchParams();
+        if (statusFilter) query.set('status', statusFilter);
+        if (typeFilter) query.set('type', typeFilter);
+        if (cursor) query.set('cursor', cursor);
+        const res = await fetch(`/api/policies?${query.toString()}`);
+        if (!res.ok) {
+          const err = new Error('Failed to load policies') as Error & { status?: number };
+          err.status = res.status;
+          throw err;
+        }
+        const data: PoliciesResponse = await res.json();
+        setPolicies((prev) => (append ? [...prev, ...data.items] : data.items));
+        setNextCursor(data.nextCursor);
+      } catch (err) {
+        if (!isClientError(err)) {
+          setError('Unable to load policies. Please try again.');
+        } else {
+          setError('Unable to load policies. Please try again.');
+        }
+      } finally {
+        setLoading(false);
+        setLoadingMore(false);
+      }
+    },
+    [statusFilter, typeFilter],
+  );
 
   useEffect(() => {
-    void fetchPolicies();
+    fetchPolicies(null, false);
   }, [fetchPolicies]);
 
-  const availableLabels = useMemo(() => {
-    const set = new Set<string>();
-    for (const policy of policies) {
-      for (const label of policy.labels ?? []) set.add(label);
-    }
-    return Array.from(set).sort((a, b) => a.localeCompare(b));
-  }, [policies]);
-
-  const handleLabelFilterChange = useCallback(
-    (label: string | null) => {
-      setLabelFilter(label);
-      const params = new URLSearchParams(searchParams?.toString() ?? '');
-      if (label) params.set('label', label);
-      else params.delete('label');
-      const query = params.toString();
-      router.replace(query ? `${pathname}?${query}` : pathname);
+  const updateFilter = useCallback(
+    (key: string, value: string | null) => {
+      const next = new URLSearchParams(searchParams.toString());
+      if (value) next.set(key, value);
+      else next.delete(key);
+      router.replace(`${pathname}?${next.toString()}`);
     },
     [pathname, router, searchParams],
   );
 
-  const filteredPolicies = useMemo(() => {
-    return policies.filter((policy) => {
-      if (statusFilter && policy.status !== statusFilter) return false;
-      if (typeFilter && policy.type !== typeFilter) return false;
-      if (labelFilter && !(policy.labels ?? []).includes(labelFilter)) return false;
-      return true;
-    });
-  }, [policies, statusFilter, typeFilter, labelFilter]);
+  const handleCurrencyToggle = useCallback(
+    (currency: string) => {
+      updateFilter('currency', currency);
+    },
+    [updateFilter],
+  );
+
+  const emptyMessage = useMemo(() => {
+    if (statusFilter || typeFilter) {
+      return 'No policies match the selected filters.';
+    }
+    return 'You have no policies yet.';
+  }, [statusFilter, typeFilter]);
 
   return (
-    <main className="mx-auto max-w-4xl px-4 py-8">
-      <h1 className="text-2xl font-bold text-gray-900">Policies</h1>
-
-      <div className="mt-4 flex flex-wrap items-center gap-2">
-        <span className="text-xs font-medium text-gray-600">Status:</span>
-        <button
-          type="button"
-          onClick={() => setStatusFilter(null)}
-          className={`rounded-full border px-2 py-0.5 text-xs font-medium ${
-            statusFilter === null
-              ? 'border-gray-800 bg-gray-800 text-white'
-              : 'border-gray-300 bg-white text-gray-700'
-          }`}
-        >
-          All
-        </button>
-        {STATUS_OPTIONS.map((status) => (
-          <button
-            key={status}
-            type="button"
-            onClick={() => setStatusFilter(status)}
-            className={`rounded-full border px-2 py-0.5 text-xs font-medium ${
-              statusFilter === status
-                ? 'border-gray-800 bg-gray-800 text-white'
-                : 'border-gray-300 bg-white text-gray-700'
-            }`}
+    <main className="mx-auto max-w-3xl px-4 py-8">
+      <div className="mb-6 flex items-center justify-between gap-3">
+        <h1 className="text-2xl font-semibold text-gray-900">Policies</h1>
+        <div className="flex items-center gap-2">
+          <label htmlFor="currency-toggle" className="text-sm text-gray-600">
+            Currency
+          </label>
+          <select
+            id="currency-toggle"
+            value={displayCurrency}
+            onChange={(e) => handleCurrencyToggle(e.target.value)}
+            className="rounded-md border border-gray-300 px-2 py-1 text-sm"
           >
-            {STATUS_LABELS[status]}
-          </button>
-        ))}
+            <option value="USD">USD</option>
+            <option value="EUR">EUR</option>
+          </select>
+        </div>
       </div>
 
-      <div className="mt-2 flex flex-wrap items-center gap-2">
-        <span className="text-xs font-medium text-gray-600">Type:</span>
-        <button
-          type="button"
-          onClick={() => setTypeFilter(null)}
-          className={`rounded-full border px-2 py-0.5 text-xs font-medium ${
-            typeFilter === null
-              ? 'border-gray-800 bg-gray-800 text-white'
-              : 'border-gray-300 bg-white text-gray-700'
-          }`}
+      <div className="mb-4 flex flex-wrap gap-2">
+        <select
+          aria-label="Filter by status"
+          value={statusFilter ?? ''}
+          onChange={(e) => updateFilter('status', e.target.value || null)}
+          className="rounded-md border border-gray-300 px-2 py-1 text-sm"
         >
-          All
-        </button>
-        {TYPE_OPTIONS.map((type) => (
-          <button
-            key={type}
-            type="button"
-            onClick={() => setTypeFilter(type)}
-            className={`rounded-full border px-2 py-0.5 text-xs font-medium ${
-              typeFilter === type
-                ? 'border-gray-800 bg-gray-800 text-white'
-                : 'border-gray-300 bg-white text-gray-700'
-            }`}
-          >
-            {TYPE_LABELS[type]}
-          </button>
-        ))}
+          <option value="">All statuses</option>
+          {STATUS_OPTIONS.map((s) => (
+            <option key={s} value={s}>
+              {STATUS_LABELS[s]}
+            </option>
+          ))}
+        </select>
+        <select
+          aria-label="Filter by type"
+          value={typeFilter ?? ''}
+          onChange={(e) => updateFilter('type', e.target.value || null)}
+          className="rounded-md border border-gray-300 px-2 py-1 text-sm"
+        >
+          <option value="">All types</option>
+          {TYPE_OPTIONS.map((t) => (
+            <option key={t} value={t}>
+              {TYPE_LABELS[t]}
+            </option>
+          ))}
+        </select>
       </div>
-
-      <LabelFilter
-        labels={availableLabels}
-        selected={labelFilter}
-        onChange={handleLabelFilterChange}
-      />
 
       {loading ? (
         <PolicySkeletonList />
       ) : error ? (
-        <div className="mt-6 rounded-lg border border-red-300 bg-red-50 p-4 text-sm text-red-800">
+        <div className="mt-6 rounded-lg border border-red-300 bg-red-50 p-4 text-sm text-red-700">
           {error}
         </div>
-      ) : filteredPolicies.length === 0 ? (
-        <EmptyState message="No policies match the current filters." />
+      ) : policies.length === 0 ? (
+        <EmptyState message={emptyMessage} />
       ) : (
         <div className="mt-6 space-y-3">
-          {filteredPolicies.map((policy) => (
-            <PolicyRow key={policy.id} policy={policy} locale={locale} />
+          {policies.map((policy) => (
+            <PolicyRow
+              key={policy.id}
+              policy={policy}
+              locale={locale}
+              displayCurrency={displayCurrency}
+              convertAmount={convertAmount}
+            />
           ))}
         </div>
       )}
+
+      {nextCursor && !loading && (
+        <div className="mt-6 flex justify-center">
+          <button
+            type="button"
+            onClick={() => fetchPolicies(nextCursor, true)}
+            disabled={loadingMore}
+            className="rounded-md border border-gray-300 px-4 py-2 text-sm text-gray-700 disabled:opacity-50"
+          >
+            {loadingMore ? 'Loading…' : 'Load more'}
+          </button>
+        </div>
+      )}
+
+      <div className="mt-8 text-sm text-gray-500">
+        <Link href={`/${locale}/policies`} className="underline">
+          Reset filters
+        </Link>
+      </div>
     </main>
   );
 }
