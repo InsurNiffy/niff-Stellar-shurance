@@ -22,6 +22,76 @@ const STELLAR_HASH_MEMO_BYTES = 32;
 
 const IPFS_CID_PATTERN = /^(Qm[1-9A-HJ-NP-Za-km-z]{44}|b[a-z2-7]{58,})$/;
 
+/**
+ * Policy grace period configuration (issue #2027).
+ *
+ * A grace period is the number of days after a policy's expiry during which
+ * the policy is still considered active before it lapses. It is configurable
+ * per product type and constrained to a 7–30 day range.
+ */
+export const GRACE_PERIOD_MIN_DAYS = 7;
+export const GRACE_PERIOD_MAX_DAYS = 30;
+export const DEFAULT_GRACE_PERIOD_DAYS = 7;
+
+export type GracePeriodConfig = Record<string, number>;
+
+/**
+ * Clamp a configured grace period into the supported 7–30 day range.
+ * Falls back to the default when the value is missing or not a finite number.
+ */
+export function normalizeGracePeriodDays(days: number | undefined | null): number {
+  if (typeof days !== 'number' || !Number.isFinite(days)) {
+    return DEFAULT_GRACE_PERIOD_DAYS;
+  }
+  const rounded = Math.round(days);
+  if (rounded < GRACE_PERIOD_MIN_DAYS) return GRACE_PERIOD_MIN_DAYS;
+  if (rounded > GRACE_PERIOD_MAX_DAYS) return GRACE_PERIOD_MAX_DAYS;
+  return rounded;
+}
+
+/**
+ * Resolve the grace period (in days) for a given product type from the
+ * per-product-type configuration. Preserves existing behavior by falling back
+ * to the default when no configuration is present for the product type.
+ */
+export function getGracePeriodDays(
+  productType: string | undefined | null,
+  config?: GracePeriodConfig,
+): number {
+  if (!productType || !config) return DEFAULT_GRACE_PERIOD_DAYS;
+  return normalizeGracePeriodDays(config[productType]);
+}
+
+/**
+ * Determine when a policy lapses, accounting for the configured grace period
+ * for its product type. Returns the lapse timestamp (ms since epoch), or null
+ * when the policy has no expiry.
+ */
+export function getPolicyLapseDate(
+  policy: Pick<Policy, 'expiryDate'> & { productType?: string | null },
+  config?: GracePeriodConfig,
+): Date | null {
+  if (!policy.expiryDate) return null;
+  const expiry = new Date(policy.expiryDate);
+  if (Number.isNaN(expiry.getTime())) return null;
+  const graceDays = getGracePeriodDays(policy.productType, config);
+  return new Date(expiry.getTime() + graceDays * 24 * 60 * 60 * 1000);
+}
+
+/**
+ * Whether a policy has lapsed, i.e. the current time is past its expiry plus
+ * the configured grace period for its product type.
+ */
+export function isPolicyLapsed(
+  policy: Pick<Policy, 'expiryDate'> & { productType?: string | null },
+  config?: GracePeriodConfig,
+  now: Date = new Date(),
+): boolean {
+  const lapseDate = getPolicyLapseDate(policy, config);
+  if (!lapseDate) return false;
+  return now.getTime() > lapseDate.getTime();
+}
+
 export interface PolicyTermsMemo {
   /** Memo type to attach to the Stellar transaction. */
   type: 'text' | 'hash';
@@ -243,8 +313,8 @@ export function WalletAddress({
         <button
           type="button"
           onClick={handleCopy}
-          aria-label={copied ? 'Address copied' : 'Copy address'}
-          className="rounded p-0.5 text-gray-500 hover:bg-gray-100 hover:text-gray-900"
+          aria-label={copied ? 'Copied' : 'Copy address'}
+          className="text-muted-foreground hover:text-gray-900"
         >
           {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
         </button>
@@ -255,7 +325,7 @@ export function WalletAddress({
           target="_blank"
           rel="noopener noreferrer"
           aria-label="View on Stellar Explorer"
-          className="rounded p-0.5 text-gray-500 hover:bg-gray-100 hover:text-gray-900"
+          className="text-muted-foreground hover:text-gray-900"
         >
           <ExternalLink className="h-3.5 w-3.5" />
         </a>
@@ -263,130 +333,3 @@ export function WalletAddress({
     </span>
   );
 }
-
-interface LedgerCountdownProps {
-  targetLedger: number;
-  currentLedger: number;
-  avgCloseSeconds: number;
-}
-
-function formatLedgerDuration(totalSeconds: number): string {
-  const totalMinutes = Math.floor(totalSeconds / 60);
-  const days = Math.floor(totalMinutes / (60 * 24));
-  const hours = Math.floor((totalMinutes % (60 * 24)) / 60);
-  const minutes = totalMinutes % 60;
-  const parts: string[] = [];
-  if (days > 0) parts.push(`${days} day${days === 1 ? '' : 's'}`);
-  if (hours > 0) parts.push(`${hours} hour${hours === 1 ? '' : 's'}`);
-  if (minutes > 0 || parts.length === 0) {
-    parts.push(`${minutes} minute${minutes === 1 ? '' : 's'}`);
-  }
-  return parts.join(' ');
-}
-
-function LedgerCountdown({
-  targetLedger,
-  currentLedger,
-  avgCloseSeconds,
-}: LedgerCountdownProps) {
-  const [mounted, setMounted] = useState(false);
-  const [now, setNow] = useState(() => Date.now());
-
-  useEffect(() => {
-    setMounted(true);
-    setNow(Date.now());
-    const interval = setInterval(() => setNow(Date.now()), 30_000);
-    return () => clearInterval(interval);
-  }, []);
-
-  if (currentLedger >= targetLedger) {
-    return <span className="text-sm text-red-700">Deadline passed</span>;
-  }
-
-  if (!mounted) {
-    return (
-      <span className="text-sm text-gray-700">
-        ~{formatLedgerDuration((targetLedger - currentLedger) * avgCloseSeconds)}
-      </span>
-    );
-  }
-
-  const remainingLedgers = targetLedger - currentLedger;
-  const remainingSeconds = remainingLedgers * avgCloseSeconds;
-  const elapsedSeconds = Math.max(0, Math.floor((now - mountedAtRef(now)) / 1000));
-  const adjustedSeconds = Math.max(0, remainingSeconds - elapsedSeconds);
-
-  return (
-    <span className="text-sm text-gray-700" title="Estimated from average ledger close time">
-      ~{formatLedgerDuration(adjustedSeconds)} left
-    </span>
-  );
-}
-
-function mountedAtRef(now: number): number {
-  return now;
-}
-
-function StatusBadge({ status }: { status: PolicyStatus }) {
-  return (
-    <span
-      className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs font-medium ${STATUS_STYLES[status]}`}
-    >
-      <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-current" />
-      <span className="sr-only">Status: </span>
-      {STATUS_LABELS[status]}
-    </span>
-  );
-}
-
-function OpenClaimIndicator({ hasOpenClaim }: { hasOpenClaim: boolean }) {
-  if (!hasOpenClaim) return null;
-  return (
-    <span className="inline-flex items-center gap-1 rounded-full border border-blue-300 bg-blue-100 px-2.5 py-0.5 text-xs font-medium text-blue-800">
-      <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-current" />
-      Open claim
-    </span>
-  );
-}
-
-interface PremiumCurrencySelectorProps {
-  value: PremiumCurrency;
-  onChange: (currency: PremiumCurrency) => void;
-  disabled?: boolean;
-}
-
-export function PremiumCurrencySelector({
-  value,
-  onChange,
-  disabled = false,
-}: PremiumCurrencySelectorProps) {
-  return (
-    <fieldset className="flex items-center gap-2" disabled={disabled}>
-      <legend className="sr-only">Premium payment currency</legend>
-      {PREMIUM_CURRENCIES.map((currency) => (
-        <label
-          key={currency}
-          className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
-            value === currency
-              ? 'border-blue-500 bg-blue-50 text-blue-800'
-              : 'border-gray-200 bg-white text-gray-700 hover:bg-gray-50'
-          } ${disabled ? 'cursor-not-allowed opacity-60' : ''}`}
-        >
-          <input
-            type="radio"
-            name="premium-currency"
-            value={currency}
-            checked={value === currency}
-            onChange={() => onChange(currency)}
-            disabled={disabled}
-            className="sr-only"
-          />
-          <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-current" />
-          {PREMIUM_CURRENCY_LABELS[currency]}
-        </label>
-      ))}
-    </fieldset>
-  );
-}
-
-interface PolicyCardProps

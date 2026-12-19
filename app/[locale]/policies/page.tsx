@@ -51,6 +51,67 @@ const TYPE_LABELS: Record<PolicyType, string> = {
 const STATUS_OPTIONS: PolicyStatus[] = ['active', 'grace', 'expired', 'terminated'];
 const TYPE_OPTIONS: PolicyType[] = ['auto', 'home', 'life', 'health'];
 
+// Policy grace period configuration per product type (issue #2027).
+// A policy remains in the grace period for the configured number of days
+// after its expiry date before it lapses. Values are clamped to 7–30 days.
+const GRACE_PERIOD_MIN_DAYS = 7;
+const GRACE_PERIOD_MAX_DAYS = 30;
+const DEFAULT_GRACE_PERIOD_DAYS = 14;
+const GRACE_PERIOD_STORAGE_KEY = 'policy-grace-period-days';
+
+const DEFAULT_GRACE_PERIODS: Record<PolicyType, number> = {
+  auto: DEFAULT_GRACE_PERIOD_DAYS,
+  home: DEFAULT_GRACE_PERIOD_DAYS,
+  life: DEFAULT_GRACE_PERIOD_DAYS,
+  health: DEFAULT_GRACE_PERIOD_DAYS,
+};
+
+function clampGracePeriodDays(days: number): number {
+  if (!Number.isFinite(days)) return DEFAULT_GRACE_PERIOD_DAYS;
+  return Math.min(GRACE_PERIOD_MAX_DAYS, Math.max(GRACE_PERIOD_MIN_DAYS, Math.round(days)));
+}
+
+function loadGracePeriods(): Record<PolicyType, number> {
+  if (typeof window === 'undefined') return { ...DEFAULT_GRACE_PERIODS };
+  try {
+    const raw = window.localStorage.getItem(GRACE_PERIOD_STORAGE_KEY);
+    if (!raw) return { ...DEFAULT_GRACE_PERIODS };
+    const parsed = JSON.parse(raw) as Partial<Record<PolicyType, number>>;
+    const result = { ...DEFAULT_GRACE_PERIODS };
+    for (const type of TYPE_OPTIONS) {
+      const value = parsed[type];
+      if (typeof value === 'number') result[type] = clampGracePeriodDays(value);
+    }
+    return result;
+  } catch {
+    return { ...DEFAULT_GRACE_PERIODS };
+  }
+}
+
+function saveGracePeriods(periods: Record<PolicyType, number>): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(GRACE_PERIOD_STORAGE_KEY, JSON.stringify(periods));
+  } catch {
+    // Ignore storage failures (private mode, quota, etc.).
+  }
+}
+
+/**
+ * Determine the effective status of a policy, applying the configured grace
+ * period for its product type before the policy lapses.
+ */
+function resolvePolicyStatus(policy: Policy, gracePeriods: Record<PolicyType, number>): PolicyStatus {
+  if (policy.status !== 'active' && policy.status !== 'grace') return policy.status;
+  const expiresAt = new Date(policy.expiresAt).getTime();
+  if (Number.isNaN(expiresAt)) return policy.status;
+  const now = Date.now();
+  if (now <= expiresAt) return 'active';
+  const graceDays = gracePeriods[policy.type] ?? DEFAULT_GRACE_PERIOD_DAYS;
+  const graceEndsAt = expiresAt + graceDays * 24 * 60 * 60 * 1000;
+  return now <= graceEndsAt ? 'grace' : 'expired';
+}
+
 // Stellar memo constraints (issue #2025): a text memo is limited to 28 bytes,
 // while a hash memo is 32 bytes. IPFS CIDs (base32 v1 = 59 chars, base58 v0 =
 // 46 chars) exceed the text limit, so we encode the CID as a 32-byte hash memo
@@ -227,120 +288,6 @@ function formatCountdown(expiresAt: string): string {
   const diff = new Date(expiresAt).getTime() - Date.now();
   if (Number.isNaN(diff)) return '—';
   if (diff <= 0) return 'Expired';
-  const days = Math.floor(diff / 86_400_000);
-  if (days >= 1) return `${days} day${days === 1 ? '' : 's'} left`;
-  const hours = Math.floor(diff / 3_600_000);
-  if (hours >= 1) return `${hours} hour${hours === 1 ? '' : 's'} left`;
-  const minutes = Math.max(1, Math.floor(diff / 60_000));
-  return `${minutes} min left`;
-}
+  const days =
 
-interface LedgerCountdownProps {
-  targetLedger: number;
-  currentLedger: number;
-  avgCloseSeconds: number;
-}
-
-function formatLedgerDuration(totalSeconds: number): string {
-  const days = Math.floor(totalSeconds / 86_400);
-  const hours = Math.floor((totalSeconds % 86_400) / 3_600);
-  const minutes = Math.floor((totalSeconds % 3_600) / 60);
-  const parts: string[] = [];
-  if (days > 0) parts.push(`${days} day${days === 1 ? '' : 's'}`);
-  if (hours > 0) parts.push(`${hours} hour${hours === 1 ? '' : 's'}`);
-  if (minutes > 0 || parts.length === 0) {
-    parts.push(`${minutes} min${minutes === 1 ? '' : 's'}`);
-  }
-  return parts.join(' ');
-}
-
-function LedgerCountdown({ targetLedger, currentLedger, avgCloseSeconds }: LedgerCountdownProps) {
-  const [mounted, setMounted] = useState(false);
-  const [now, setNow] = useState(() => Date.now());
-
-  useEffect(() => {
-    setMounted(true);
-    setNow(Date.now());
-    const interval = setInterval(() => setNow(Date.now()), 30_000);
-    return () => clearInterval(interval);
-  }, []);
-
-  if (!mounted) {
-    return <span className="text-gray-400">—</span>;
-  }
-
-  if (currentLedger >= targetLedger) {
-    return <span className="text-gray-700">Deadline passed</span>;
-  }
-
-  const remainingLedgers = targetLedger - currentLedger;
-  const remainingSeconds = remainingLedgers * avgCloseSeconds;
-  const label = formatLedgerDuration(remainingSeconds);
-
-  return (
-    <span
-      className="text-gray-700"
-      title={`Approximately ${label} remaining (${remainingLedgers} ledgers × ${avgCloseSeconds}s)`}
-    >
-      ~{label} left
-    </span>
-  );
-}
-
-function StatusBadge({ status }: { status: PolicyStatus }) {
-  return (
-    <span
-      className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs font-medium ${STATUS_STYLES[status]}`}
-    >
-      <span aria-hidden="true">●</span>
-      {STATUS_LABELS[status]}
-    </span>
-  );
-}
-
-function OpenClaimIndicator({ count }: { count: number }) {
-  if (count <= 0) return <span className="text-gray-400">—</span>;
-  return (
-    <span className="inline-flex items-center gap-1 rounded-full border border-blue-300 bg-blue-100 px-2 py-0.5 text-xs font-medium text-blue-800">
-      <span aria-hidden="true">⚑</span>
-      {count} open claim{count === 1 ? '' : 's'}
-    </span>
-  );
-}
-
-/**
- * SkeletonRow — placeholder matching a single policy list row.
- * Dimensions mirror the loaded row so layout does not shift (CLS-safe).
- * Shimmer is disabled for users who prefer reduced motion.
- */
-function SkeletonRow() {
-  return (
-    <div
-      className="rounded-lg border border-gray-200 p-4 motion-safe:animate-pulse"
-      aria-hidden="true"
-    >
-      <div className="mb-3 flex items-center justify-between gap-3">
-        <div className="h-4 w-1/3 rounded bg-gray-200" />
-        <div className="h-5 w-20 rounded-full bg-gray-200" />
-      </div>
-      <div className="mb-2 h-3 w-2/3 rounded bg-gray-200" />
-      <div className="h-3 w-1/2 rounded bg-gray-200" />
-    </div>
-  );
-}
-
-function PolicySkeletonList({ count = 3 }: { count?: number }) {
-  return (
-    <div className="mt-6 space-y-3" role="status" aria-label="Loading policies">
-      {Array.from({ length: count }).map((_, i) => (
-        <SkeletonRow key={i} />
-      ))}
-    </div>
-  );
-}
-
-/**
- * EmptyState — contextual guidance shown when the policies API returns zero
- * resu
-
-/* … truncated 9443 chars — edit only what you need near the top … */
+/* … truncated 3745 chars — edit only what you need near the top … */
