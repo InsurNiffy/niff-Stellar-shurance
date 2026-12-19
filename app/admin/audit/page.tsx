@@ -200,105 +200,30 @@ export default function AdminAuditPage() {
     }
   };
 
-  const refreshExportStatus = async () => {
-    if (!exportJob) return;
-    setExportError(null);
-    try {
-      const response = await fetch(`/api/admin/audit/export/${encodeURIComponent(exportJob.jobId)}`);
-      if (!response.ok) {
-        throw new Error(`Status check failed (${response.status})`);
-      }
-      const data = (await response.json()) as Partial<ExportJob>;
-      setExportJob((prev) =>
-        prev
-          ? {
-              ...prev,
-              status: data.status ?? prev.status,
-              downloadUrl: data.downloadUrl ?? prev.downloadUrl,
-              error: data.error,
-            }
-          : prev,
-      );
-    } catch (err) {
-      setExportError(err instanceof Error ? err.message : 'Failed to check export status');
-    }
-  };
-
   return (
     <AdminRoleGuard>
       <div className="space-y-6 p-6">
-        <header className="flex flex-wrap items-start justify-between gap-4">
-          <div>
-            <h1 className="text-2xl font-semibold">Audit Log</h1>
-            <p className="text-sm text-gray-500">Review administrative actions across the protocol.</p>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <a
-              className="rounded border px-3 py-2 text-sm"
-              href={GRAFANA_DASHBOARD_URL}
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              Open Grafana dashboard
-            </a>
-            <button
-              type="button"
-              className="rounded border px-3 py-2 text-sm disabled:opacity-50"
-              disabled={isExporting}
-              onClick={handleExport}
-            >
-              {isExporting ? 'Starting export…' : 'Export CSV'}
-            </button>
-          </div>
-        </header>
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <h1 className="text-2xl font-semibold">Admin Audit</h1>
+          <a
+            href={GRAFANA_DASHBOARD_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center rounded-md border border-gray-300 px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50"
+          >
+            Open Grafana Dashboard
+          </a>
+        </div>
 
-        {exportError && (
-          <p className="rounded border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
-            {exportError}
-          </p>
-        )}
-
-        {exportJob && (
-          <div className="flex flex-wrap items-center gap-3 rounded border bg-gray-50 px-3 py-2 text-sm">
-            <span>
-              Export job <code>{exportJob.jobId}</code> · status:{' '}
-              <span className="font-medium capitalize">{exportJob.status}</span>
-            </span>
-            {exportJob.status === 'completed' && exportJob.downloadUrl && (
-              <a className="rounded border px-3 py-1" href={exportJob.downloadUrl}>
-                Download CSV
-              </a>
-            )}
-            {(exportJob.status === 'queued' || exportJob.status === 'processing') && (
-              <button type="button" className="rounded border px-3 py-1" onClick={refreshExportStatus}>
-                Refresh status
-              </button>
-            )}
-            {exportJob.status === 'failed' && exportJob.error && (
-              <span className="text-red-700">{exportJob.error}</span>
-            )}
-          </div>
-        )}
-
-        <div className="flex flex-wrap gap-4">
-          <label className="flex flex-col text-sm">
-            <span className="mb-1 font-medium">Search</span>
-            <input
-              className="rounded border px-3 py-2"
-              placeholder="Search actor, action, or detail"
-              value={searchQuery}
-              onChange={(e) => handleSearchChange(e.target.value)}
-            />
-          </label>
-
+        <div className="flex flex-wrap items-end gap-4">
           <label className="flex flex-col text-sm">
             <span className="mb-1 font-medium">Action</span>
             <select
-              className="rounded border px-3 py-2"
               value={actionFilter}
               onChange={(e) => handleActionChange(e.target.value as AuditAction | 'all')}
+              className="rounded-md border border-gray-300 px-2 py-1"
             >
-              <option value="all">All actions</option>
+              <option value="all">All</option>
               {ACTIONS.map((action) => (
                 <option key={action} value={action}>
                   {action}
@@ -310,10 +235,22 @@ export default function AdminAuditPage() {
           <label className="flex flex-col text-sm">
             <span className="mb-1 font-medium">Actor</span>
             <input
-              className="rounded border px-3 py-2"
-              placeholder="Filter by actor"
+              type="text"
               value={actorFilter}
               onChange={(e) => handleActorChange(e.target.value)}
+              placeholder="Filter by actor"
+              className="rounded-md border border-gray-300 px-2 py-1"
+            />
+          </label>
+
+          <label className="flex flex-col text-sm">
+            <span className="mb-1 font-medium">Search</span>
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search audit log"
+              className="rounded-md border border-gray-300 px-2 py-1"
             />
           </label>
 
@@ -321,9 +258,9 @@ export default function AdminAuditPage() {
             <span className="mb-1 font-medium">Start date</span>
             <input
               type="date"
-              className="rounded border px-3 py-2"
               value={startDate}
               onChange={(e) => handleStartDateChange(e.target.value)}
+              className="rounded-md border border-gray-300 px-2 py-1"
             />
           </label>
 
@@ -331,146 +268,157 @@ export default function AdminAuditPage() {
             <span className="mb-1 font-medium">End date</span>
             <input
               type="date"
-              className="rounded border px-3 py-2"
               value={endDate}
               onChange={(e) => handleEndDateChange(e.target.value)}
+              className="rounded-md border border-gray-300 px-2 py-1"
             />
           </label>
 
-          <div className="flex items-end">
-            <button
-              type="button"
-              className="rounded border px-3 py-2 text-sm font-medium disabled:opacity-50"
-              disabled={claimEntries.length === 0}
-              onClick={handleExportClaims}
-            >
-              Export claims
-            </button>
+          <button
+            type="button"
+            onClick={handleExport}
+            disabled={isExporting}
+            className="rounded-md bg-blue-600 px-3 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50"
+          >
+            {isExporting ? 'Exporting…' : 'Export audit log'}
+          </button>
+
+          <button
+            type="button"
+            onClick={handleExportClaims}
+            className="rounded-md border border-gray-300 px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50"
+          >
+            Export claims CSV
+          </button>
+        </div>
+
+        {exportError && (
+          <p className="text-sm text-red-600" role="alert">
+            {exportError}
+          </p>
+        )}
+
+        {exportJob && (
+          <div className="rounded-md border border-gray-200 p-3 text-sm">
+            <p>
+              Export job <span className="font-mono">{exportJob.jobId}</span> — status:{' '}
+              <span className="font-medium">{exportJob.status}</span>
+            </p>
+            {exportJob.downloadUrl && (
+              <a
+                href={exportJob.downloadUrl}
+                className="text-blue-600 underline"
+                download
+              >
+                Download export
+              </a>
+            )}
           </div>
+        )}
+
+        <div className="overflow-x-auto rounded-md border border-gray-200">
+          <table className="min-w-full divide-y divide-gray-200 text-sm">
+            <thead className="bg-gray-50">
+              <tr>
+                <th className="px-3 py-2 text-left font-medium">Timestamp</th>
+                <th className="px-3 py-2 text-left font-medium">Actor</th>
+                <th className="px-3 py-2 text-left font-medium">Action</th>
+                <th className="px-3 py-2 text-left font-medium">Detail</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-gray-100">
+              {pageEntries.map((entry) => (
+                <tr key={entry.id}>
+                  <td className="px-3 py-2 whitespace-nowrap">{entry.timestamp}</td>
+                  <td className="px-3 py-2">{entry.actor}</td>
+                  <td className="px-3 py-2">{entry.action}</td>
+                  <td className="px-3 py-2">{entry.detail}</td>
+                </tr>
+              ))}
+              {pageEntries.length === 0 && (
+                <tr>
+                  <td colSpan={4} className="px-3 py-4 text-center text-gray-500">
+                    No audit entries match the current filters.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
         </div>
 
         <div className="flex items-center justify-between text-sm">
-          <span className="text-gray-500">
-            Showing {pageEntries.length} of {filtered.length} entries
+          <span>
+            Page {currentPage} of {totalPages}
           </span>
-          <div className="flex items-center gap-2">
+          <div className="flex gap-2">
             <button
               type="button"
-              className="rounded border px-3 py-2 text-sm font-medium disabled:opacity-50"
-              disabled={claimEntries.length === 0}
-              onClick={handleExportClaims}
+              onClick={() => setPage((p) => Math.max(1, p - 1))}
+              disabled={currentPage <= 1}
+              className="rounded-md border border-gray-300 px-3 py-1 disabled:opacity-50"
             >
-              Export claims CSV
+              Previous
+            </button>
+            <button
+              type="button"
+              onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+              disabled={currentPage >= totalPages}
+              className="rounded-md border border-gray-300 px-3 py-1 disabled:opacity-50"
+            >
+              Next
             </button>
           </div>
         </div>
 
-        <section className="space-y-4">
-          <header>
-            <h2 className="text-xl font-semibold">Revenue Report</h2>
-            <p className="text-sm text-gray-500">Filter and export revenue by product type and date range.</p>
-          </header>
-
-          <div className="flex flex-wrap gap-4">
-            <label className="flex flex-col text-sm">
-              <span className="mb-1 font-medium">Product</span>
-            </button>
-          </div>
-        </div>
-
-        <section className="space-y-4">
-          <header>
-            <h2 className="text-xl font-semibold">Revenue Report</h2>
-            <p className="text-sm text-gray-500">Filter and export revenue by product type and date range.</p>
-          </header>
-
-          <div className="flex flex-wrap gap-4">
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-end gap-4">
+            <h2 className="text-lg font-semibold">Revenue</h2>
             <label className="flex flex-col text-sm">
               <span className="mb-1 font-medium">Product</span>
               <select
-                className="rounded border px-3 py-2"
                 value={productFilter}
                 onChange={(e) => setProductFilter(e.target.value as ProductType | 'all')}
+                className="rounded-md border border-gray-300 px-2 py-1"
               >
-                <option value="all">All products</option>
-                {PRODUCT_TYPES.map((product) => (
-                  <option key={product} value={product}>
-                    {product}
+                <option value="all">All</option>
+                {PRODUCT_TYPES.map((type) => (
+                  <option key={type} value={type}>
+                    {type}
                   </option>
                 ))}
               </select>
             </label>
-
-            <label className="flex flex-col text-sm">
-              <span className="mb-1 font-medium">Start date</span>
-              <input
-                type="date"
-                className="rounded border px-3 py-2"
-                value={startDate}
-                onChange={(e) => setStartDate(e.target.value)}
-              />
-            </label>
-
-            <label className="flex flex-col text-sm">
-              <span className="mb-1 font-medium">End date</span>
-              <input
-                type="date"
-                className="rounded border px-3 py-2"
-                value={endDate}
-                onChange={(e) => setEndDate(e.target.value)}
-              />
-            </label>
+            <span className="text-sm font-medium">Total: {revenueTotal}</span>
           </div>
 
-          <div className="overflow-x-auto rounded border">
-            <table className="min-w-full text-sm">
-              <thead className="bg-gray-50 text-left">
+          <div className="overflow-x-auto rounded-md border border-gray-200">
+            <table className="min-w-full divide-y divide-gray-200 text-sm">
+              <thead className="bg-gray-50">
                 <tr>
-                  <th className="px-4 py-2 font-medium">Date</th>
-                  <th className="px-4 py-2 font-medium">Product</th>
-                  <th className="px-4 py-2 font-medium">Amount</th>
+                  <th className="px-3 py-2 text-left font-medium">Date</th>
+                  <th className="px-3 py-2 text-left font-medium">Product</th>
+                  <th className="px-3 py-2 text-left font-medium">Amount</th>
                 </tr>
               </thead>
-              <tbody>
-                {filteredRevenue.length === 0 ? (
+              <tbody className="divide-y divide-gray-100">
+                {filteredRevenue.map((record) => (
+                  <tr key={record.id}>
+                    <td className="px-3 py-2 whitespace-nowrap">{record.date}</td>
+                    <td className="px-3 py-2">{record.productType}</td>
+                    <td className="px-3 py-2">{record.amount}</td>
+                  </tr>
+                ))}
+                {filteredRevenue.length === 0 && (
                   <tr>
-                    <td className="px-4 py-6 text-center text-gray-500" colSpan={3}>
+                    <td colSpan={3} className="px-3 py-4 text-center text-gray-500">
                       No revenue records match the current filters.
                     </td>
                   </tr>
-                ) : (
-                  filteredRevenue.map((record) => (
-                    <tr key={record.id} className="border-t">
-                      <td className="px-4 py-2">{record.date}</td>
-                      <td className="px-4 py-2 capitalize">{record.productType}</td>
-                      <td className="px-4 py-2">${record.amount.toLocaleString()}</td>
-                    </tr>
-                  ))
                 )}
               </tbody>
             </table>
           </div>
-
-          <div className="flex items-center justify-between text-sm">
-            <span className="font-medium">Total: ${revenueTotal.toLocaleString()}</span>
-            <div className="flex gap-2">
-              <button
-                type="button"
-                className="rounded border px-3 py-1"
-                onClick={() => handleExport('csv')}
-              >
-                Export CSV
-              </button>
-              <button
-                type="button"
-                className="rounded border px-3 py-1"
-                onClick={() => handleExport('json')}
-              >
-                Export JSON
-              </button>
-            </div>
-          </div>
-        </section>
+        </div>
       </div>
     </AdminRoleGuard>
   );
