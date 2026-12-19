@@ -9,6 +9,10 @@ const DRAFT_KEY = 'claim-wizard-draft';
 const STEPS = ['Amount', 'Details', 'Evidence', 'Narrative', 'Review'] as const;
 type Step = (typeof STEPS)[number];
 
+const ALLOWED_MIME_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'application/pdf'];
+const ALLOWED_EXTENSIONS = ['.jpg', '.jpeg', '.png', '.webp', '.gif', '.pdf'];
+const MAX_FILE_SIZE = 10 * 1024 * 1024;
+
 interface EvidenceItem {
   name: string;
   size: number;
@@ -81,6 +85,19 @@ async function computeHash(file: File): Promise<string> {
     .join('');
 }
 
+function validateFile(file: File): string | null {
+  const lowerName = file.name.toLowerCase();
+  const hasAllowedExt = ALLOWED_EXTENSIONS.some((ext) => lowerName.endsWith(ext));
+  const hasAllowedMime = ALLOWED_MIME_TYPES.includes(file.type);
+  if (!hasAllowedExt && !hasAllowedMime) {
+    return `${file.name}: only photos (JPG, PNG, WEBP, GIF) and PDF files are allowed`;
+  }
+  if (file.size > MAX_FILE_SIZE) {
+    return `${file.name}: file exceeds the 10MB limit`;
+  }
+  return null;
+}
+
 export default function ClaimWizardPage() {
   const router = useRouter();
   const { draft, update, clear, restored } = useDraftPersistence();
@@ -123,11 +140,31 @@ export default function ClaimWizardPage() {
 
   const handleFiles = useCallback(async (files: FileList | null) => {
     if (!files || files.length === 0) return;
-    setUploading(true);
     setError(null);
+
+    const accepted: File[] = [];
+    const validationErrors: string[] = [];
+    for (const file of Array.from(files)) {
+      const validationError = validateFile(file);
+      if (validationError) {
+        validationErrors.push(validationError);
+      } else {
+        accepted.push(file);
+      }
+    }
+
+    if (validationErrors.length > 0) {
+      setError(validationErrors.join('; '));
+    }
+    if (accepted.length === 0) {
+      if (fileInputRef.current) fileInputRef.current.value = '';
+      return;
+    }
+
+    setUploading(true);
     try {
       const uploaded: EvidenceItem[] = [];
-      for (const file of Array.from(files)) {
+      for (const file of accepted) {
         const hash = await computeHash(file);
         const form = new FormData();
         form.append('file', file);
@@ -253,9 +290,129 @@ export default function ClaimWizardPage() {
                 value={draft.category}
                 onChange={(e) => update('category', e.target.value)}
                 className="mt-1 w-full rounded border px-3 py-2"
-                placeholder="e.g. flight delay"
               />
             </label>
-            <label className="bl
+            <label className="block">
+              <span className="text-sm font-medium">Details</span>
+              <textarea
+                value={draft.details}
+                onChange={(e) => update('details', e.target.value)}
+                className="mt-1 w-full rounded border px-3 py-2"
+                rows={4}
+              />
+            </label>
+          </div>
+        )}
 
-/* … truncated 4814 chars — edit only what you need near the top … */
+        {step === 'Evidence' && (
+          <div className="space-y-4">
+            <div>
+              <span className="text-sm font-medium">Supporting documents</span>
+              <p className="text-xs text-gray-500">Upload photos (JPG, PNG, WEBP, GIF) or PDF files, up to 10MB each.</p>
+              <input
+                ref={fileInputRef}
+                type="file"
+                multiple
+                accept="image/*,application/pdf"
+                onChange={(e) => handleFiles(e.target.files)}
+                disabled={uploading}
+                className="mt-2 block w-full text-sm"
+              />
+              {uploading && <p className="mt-2 text-sm text-gray-500">Uploading…</p>}
+            </div>
+            {evidence.length > 0 && (
+              <ul className="space-y-2">
+                {evidence.map((item) => (
+                  <li
+                    key={item.cid || item.hash}
+                    className="flex items-center justify-between rounded border px-3 py-2 text-sm"
+                  >
+                    <span className="truncate">{item.name}</span>
+                    <button
+                      type="button"
+                      onClick={() => removeEvidence(item.cid)}
+                      className="ml-2 text-red-600"
+                    >
+                      Remove
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
+
+        {step === 'Narrative' && (
+          <label className="block">
+            <span className="text-sm font-medium">Narrative</span>
+            <textarea
+              value={draft.narrative}
+              onChange={(e) => update('narrative', e.target.value)}
+              className="mt-1 w-full rounded border px-3 py-2"
+              rows={6}
+            />
+          </label>
+        )}
+
+        {step === 'Review' && (
+          <div className="space-y-2 text-sm">
+            <p>
+              <span className="font-medium">Amount:</span> {draft.amount}
+            </p>
+            <p>
+              <span className="font-medium">Incident date:</span> {draft.incidentDate}
+            </p>
+            <p>
+              <span className="font-medium">Category:</span> {draft.category}
+            </p>
+            <p>
+              <span className="font-medium">Details:</span> {draft.details}
+            </p>
+            <p>
+              <span className="font-medium">Narrative:</span> {draft.narrative}
+            </p>
+            <p>
+              <span className="font-medium">Evidence:</span> {evidence.length} file(s)
+            </p>
+          </div>
+        )}
+      </div>
+
+      {error && (
+        <p className="mt-4 rounded bg-red-50 px-3 py-2 text-sm text-red-700" role="alert">
+          {error}
+        </p>
+      )}
+
+      <div className="mt-6 flex justify-between">
+        <button
+          type="button"
+          onClick={() => setStepIndex((i) => Math.max(0, i - 1))}
+          disabled={stepIndex === 0 || submitting}
+          className="rounded border px-4 py-2 text-sm disabled:opacity-50"
+        >
+          Back
+        </button>
+        {stepIndex < STEPS.length - 1 ? (
+          <button
+            type="button"
+            onClick={() => setStepIndex((i) => Math.min(STEPS.length - 1, i + 1))}
+            disabled={!canAdvance}
+            className="rounded bg-blue-600 px-4 py-2 text-sm text-white disabled:opacity-50"
+          >
+            Next
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={handleSubmit}
+            disabled={submitting || uploading}
+            className="rounded bg-blue-600 px-4 py-2 text-sm text-white disabled:opacity-50"
+          >
+            {submitting ? 'Submitting…' : 'Submit claim'}
+          </button>
+        )}
+      </div>
+    </main>
+  );
+}
