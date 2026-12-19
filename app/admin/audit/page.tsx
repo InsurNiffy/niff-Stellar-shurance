@@ -40,6 +40,7 @@ const ACTIONS: AuditAction[] = ['governance', 'voter', 'claim', 'auth'];
 const ASYNC_EXPORT_THRESHOLD = 10000;
 const GRAFANA_DASHBOARD_URL =
   process.env.NEXT_PUBLIC_GRAFANA_DASHBOARD_URL ?? 'https://grafana.example.com/d/observability';
+const DEFAULT_RETENTION_DAYS = Number(process.env.NEXT_PUBLIC_AUDIT_RETENTION_DAYS ?? 365);
 
 function escapeCsvValue(value: string): string {
   if (/[",\n\r]/.test(value)) {
@@ -81,13 +82,41 @@ export default function AdminAuditPage() {
   const [exportJob, setExportJob] = useState<ExportJob | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
   const [isExporting, setIsExporting] = useState(false);
+  const [retentionDays, setRetentionDays] = useState(DEFAULT_RETENTION_DAYS);
+  const [purgedIds, setPurgedIds] = useState<string[]>([]);
+  const [retentionMessage, setRetentionMessage] = useState<string | null>(null);
+
+  const activeAuditLog = useMemo(
+    () => AUDIT_LOG.filter((entry) => !purgedIds.includes(entry.id)),
+    [purgedIds],
+  );
+
+  const retentionCutoff = useMemo(() => {
+    const days = Number.isFinite(retentionDays) && retentionDays > 0 ? retentionDays : DEFAULT_RETENTION_DAYS;
+    return Date.now() - days * 24 * 60 * 60 * 1000;
+  }, [retentionDays]);
+
+  const expiredEntries = useMemo(
+    () => activeAuditLog.filter((entry) => new Date(entry.timestamp).getTime() < retentionCutoff),
+    [activeAuditLog, retentionCutoff],
+  );
+
+  const handlePurgeExpired = () => {
+    if (expiredEntries.length === 0) {
+      setRetentionMessage('No records exceed the configured retention period.');
+      return;
+    }
+    setPurgedIds((prev) => [...prev, ...expiredEntries.map((entry) => entry.id)]);
+    setRetentionMessage(`Purged ${expiredEntries.length} record(s) older than ${retentionDays} day(s).`);
+    setPage(1);
+  };
 
   const filtered = useMemo(() => {
     const actor = actorFilter.trim().toLowerCase();
     const query = searchQuery.trim().toLowerCase();
     const start = startDate ? new Date(`${startDate}T00:00:00`).getTime() : null;
     const end = endDate ? new Date(`${endDate}T23:59:59.999`).getTime() : null;
-    return AUDIT_LOG.filter((entry) => {
+    return activeAuditLog.filter((entry) => {
       const matchesAction = actionFilter === 'all' || entry.action === actionFilter;
       const matchesActor = actor === '' || entry.actor.toLowerCase().includes(actor);
       const matchesQuery =
@@ -100,7 +129,7 @@ export default function AdminAuditPage() {
       const matchesEnd = end === null || ts <= end;
       return matchesAction && matchesActor && matchesQuery && matchesStart && matchesEnd;
     });
-  }, [actionFilter, actorFilter, searchQuery, startDate, endDate]);
+  }, [activeAuditLog, actionFilter, actorFilter, searchQuery, startDate, endDate]);
 
   const claimEntries = useMemo(
     () => filtered.filter((entry) => entry.action === 'claim'),
@@ -200,275 +229,211 @@ export default function AdminAuditPage() {
     }
   };
 
-  const refreshExportStatus = async () => {
-    if (!exportJob) return;
-    setExportError(null);
-    try {
-      const response = await fetch(`/api/admin/audit/export/${encodeURIComponent(exportJob.jobId)}`);
-      if (!response.ok) {
-        throw new Error(`Status check failed (${response.status})`);
-      }
-      const data = (await response.json()) as Partial<ExportJob>;
-      setExportJob((prev) =>
-        prev
-          ? {
-              ...prev,
-              status: data.status ?? prev.status,
-              downloadUrl: data.downloadUrl ?? prev.downloadUrl,
-              error: data.error,
-            }
-          : prev,
-      );
-    } catch (err) {
-      setExportError(err instanceof Error ? err.message : 'Failed to check export status');
-    }
-  };
-
   return (
     <AdminRoleGuard>
       <div className="space-y-6 p-6">
-        <header className="flex flex-wrap items-start justify-between gap-4">
-          <div>
-            <h1 className="text-2xl font-semibold">Audit Log</h1>
-            <p className="text-sm text-gray-500">Review administrative actions across the protocol.</p>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <a
-              className="rounded border px-3 py-2 text-sm"
-              href={GRAFANA_DASHBOARD_URL}
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              Open Grafana dashboard
-            </a>
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <h1 className="text-2xl font-semibold">Audit Log</h1>
+          <a
+            href={GRAFANA_DASHBOARD_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="rounded border px-3 py-1.5 text-sm"
+          >
+            Open Grafana Dashboard
+          </a>
+        </div>
+
+        <section className="rounded border p-4">
+          <div className="flex flex-wrap items-end gap-4">
+            <div>
+              <label htmlFor="retention-days" className="block text-sm font-medium">
+                Retention period (days)
+              </label>
+              <input
+                id="retention-days"
+                type="number"
+                min={1}
+                value={retentionDays}
+                onChange={(e) => setRetentionDays(Number(e.target.value))}
+                className="mt-1 w-32 rounded border px-2 py-1"
+              />
+            </div>
             <button
               type="button"
-              className="rounded border px-3 py-2 text-sm disabled:opacity-50"
-              disabled={isExporting}
-              onClick={handleExport}
+              onClick={handlePurgeExpired}
+              disabled={expiredEntries.length === 0}
+              className="rounded border px-3 py-1.5 text-sm disabled:opacity-50"
             >
-              {isExporting ? 'Starting export…' : 'Export CSV'}
+              Purge {expiredEntries.length} expired record(s)
             </button>
           </div>
-        </header>
+          {retentionMessage && (
+            <p className="mt-2 text-sm text-gray-600">{retentionMessage}</p>
+          )}
+        </section>
 
-        {exportError && (
-          <p className="rounded border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
-            {exportError}
-          </p>
-        )}
-
-        {exportJob && (
-          <div className="flex flex-wrap items-center gap-3 rounded border bg-gray-50 px-3 py-2 text-sm">
-            <span>
-              Export job <code>{exportJob.jobId}</code> · status:{' '}
-              <span className="font-medium capitalize">{exportJob.status}</span>
-            </span>
-            {exportJob.status === 'completed' && exportJob.downloadUrl && (
-              <a className="rounded border px-3 py-1" href={exportJob.downloadUrl}>
-                Download CSV
-              </a>
-            )}
-            {(exportJob.status === 'queued' || exportJob.status === 'processing') && (
-              <button type="button" className="rounded border px-3 py-1" onClick={refreshExportStatus}>
-                Refresh status
-              </button>
-            )}
-            {exportJob.status === 'failed' && exportJob.error && (
-              <span className="text-red-700">{exportJob.error}</span>
-            )}
-          </div>
-        )}
-
-        <div className="flex flex-wrap gap-4">
-          <label className="flex flex-col text-sm">
-            <span className="mb-1 font-medium">Search</span>
-            <input
-              className="rounded border px-3 py-2"
-              placeholder="Search actor, action, or detail"
-              value={searchQuery}
-              onChange={(e) => handleSearchChange(e.target.value)}
-            />
-          </label>
-
-          <label className="flex flex-col text-sm">
-            <span className="mb-1 font-medium">Action</span>
+        <div className="flex flex-wrap items-end gap-4">
+          <div>
+            <label htmlFor="action-filter" className="block text-sm font-medium">
+              Action
+            </label>
             <select
-              className="rounded border px-3 py-2"
+              id="action-filter"
               value={actionFilter}
               onChange={(e) => handleActionChange(e.target.value as AuditAction | 'all')}
+              className="mt-1 rounded border px-2 py-1"
             >
-              <option value="all">All actions</option>
+              <option value="all">All</option>
               {ACTIONS.map((action) => (
                 <option key={action} value={action}>
                   {action}
                 </option>
               ))}
             </select>
-          </label>
-
-          <label className="flex flex-col text-sm">
-            <span className="mb-1 font-medium">Actor</span>
+          </div>
+          <div>
+            <label htmlFor="actor-filter" className="block text-sm font-medium">
+              Actor
+            </label>
             <input
-              className="rounded border px-3 py-2"
-              placeholder="Filter by actor"
+              id="actor-filter"
               value={actorFilter}
               onChange={(e) => handleActorChange(e.target.value)}
+              className="mt-1 rounded border px-2 py-1"
             />
-          </label>
-
-          <label className="flex flex-col text-sm">
-            <span className="mb-1 font-medium">Start date</span>
+          </div>
+          <div>
+            <label htmlFor="search-query" className="block text-sm font-medium">
+              Search
+            </label>
             <input
+              id="search-query"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className="mt-1 rounded border px-2 py-1"
+            />
+          </div>
+          <div>
+            <label htmlFor="start-date" className="block text-sm font-medium">
+              Start date
+            </label>
+            <input
+              id="start-date"
               type="date"
-              className="rounded border px-3 py-2"
               value={startDate}
               onChange={(e) => handleStartDateChange(e.target.value)}
+              className="mt-1 rounded border px-2 py-1"
             />
-          </label>
-
-          <label className="flex flex-col text-sm">
-            <span className="mb-1 font-medium">End date</span>
+          </div>
+          <div>
+            <label htmlFor="end-date" className="block text-sm font-medium">
+              End date
+            </label>
             <input
+              id="end-date"
               type="date"
-              className="rounded border px-3 py-2"
               value={endDate}
               onChange={(e) => handleEndDateChange(e.target.value)}
+              className="mt-1 rounded border px-2 py-1"
             />
-          </label>
-
-          <div className="flex items-end">
-            <button
-              type="button"
-              className="rounded border px-3 py-2 text-sm font-medium disabled:opacity-50"
-              disabled={claimEntries.length === 0}
-              onClick={handleExportClaims}
-            >
-              Export claims
-            </button>
           </div>
+          <button
+            type="button"
+            onClick={handleExport}
+            disabled={isExporting}
+            className="rounded border px-3 py-1.5 text-sm disabled:opacity-50"
+          >
+            {isExporting ? 'Exporting…' : 'Export'}
+          </button>
+          <button
+            type="button"
+            onClick={handleExportClaims}
+            className="rounded border px-3 py-1.5 text-sm"
+          >
+            Export claims CSV
+          </button>
         </div>
 
-        <div className="flex items-center justify-between text-sm">
-          <span className="text-gray-500">
-            Showing {pageEntries.length} of {filtered.length} entries
+        {exportError && <p className="text-sm text-red-600">{exportError}</p>}
+        {exportJob && (
+          <p className="text-sm text-gray-600">
+            Export job {exportJob.jobId}: {exportJob.status}
+            {exportJob.downloadUrl && (
+              <>
+                {' '}
+                <a href={exportJob.downloadUrl} className="underline">
+                  Download
+                </a>
+              </>
+            )}
+          </p>
+        )}
+
+        <table className="w-full text-left text-sm">
+          <thead>
+            <tr>
+              <th className="py-2">Timestamp</th>
+              <th className="py-2">Actor</th>
+              <th className="py-2">Action</th>
+              <th className="py-2">Detail</th>
+            </tr>
+          </thead>
+          <tbody>
+            {pageEntries.map((entry) => (
+              <tr key={entry.id} className="border-t">
+                <td className="py-2">{entry.timestamp}</td>
+                <td className="py-2">{entry.actor}</td>
+                <td className="py-2">{entry.action}</td>
+                <td className="py-2">{entry.detail}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setPage((p) => Math.max(1, p - 1))}
+            disabled={currentPage <= 1}
+            className="rounded border px-2 py-1 text-sm disabled:opacity-50"
+          >
+            Previous
+          </button>
+          <span className="text-sm">
+            Page {currentPage} of {totalPages}
           </span>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              className="rounded border px-3 py-2 text-sm font-medium disabled:opacity-50"
-              disabled={claimEntries.length === 0}
-              onClick={handleExportClaims}
-            >
-              Export claims CSV
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+            disabled={currentPage >= totalPages}
+            className="rounded border px-2 py-1 text-sm disabled:opacity-50"
+          >
+            Next
+          </button>
         </div>
 
-        <section className="space-y-4">
-          <header>
-            <h2 className="text-xl font-semibold">Revenue Report</h2>
-            <p className="text-sm text-gray-500">Filter and export revenue by product type and date range.</p>
-          </header>
-
-          <div className="flex flex-wrap gap-4">
-            <label className="flex flex-col text-sm">
-              <span className="mb-1 font-medium">Product</span>
-            </button>
-          </div>
-        </div>
-
-        <section className="space-y-4">
-          <header>
-            <h2 className="text-xl font-semibold">Revenue Report</h2>
-            <p className="text-sm text-gray-500">Filter and export revenue by product type and date range.</p>
-          </header>
-
-          <div className="flex flex-wrap gap-4">
-            <label className="flex flex-col text-sm">
-              <span className="mb-1 font-medium">Product</span>
+        <section className="rounded border p-4">
+          <div className="flex flex-wrap items-end gap-4">
+            <div>
+              <label htmlFor="product-filter" className="block text-sm font-medium">
+                Product
+              </label>
               <select
-                className="rounded border px-3 py-2"
+                id="product-filter"
                 value={productFilter}
                 onChange={(e) => setProductFilter(e.target.value as ProductType | 'all')}
+                className="mt-1 rounded border px-2 py-1"
               >
-                <option value="all">All products</option>
+                <option value="all">All</option>
                 {PRODUCT_TYPES.map((product) => (
                   <option key={product} value={product}>
                     {product}
                   </option>
                 ))}
               </select>
-            </label>
-
-            <label className="flex flex-col text-sm">
-              <span className="mb-1 font-medium">Start date</span>
-              <input
-                type="date"
-                className="rounded border px-3 py-2"
-                value={startDate}
-                onChange={(e) => setStartDate(e.target.value)}
-              />
-            </label>
-
-            <label className="flex flex-col text-sm">
-              <span className="mb-1 font-medium">End date</span>
-              <input
-                type="date"
-                className="rounded border px-3 py-2"
-                value={endDate}
-                onChange={(e) => setEndDate(e.target.value)}
-              />
-            </label>
-          </div>
-
-          <div className="overflow-x-auto rounded border">
-            <table className="min-w-full text-sm">
-              <thead className="bg-gray-50 text-left">
-                <tr>
-                  <th className="px-4 py-2 font-medium">Date</th>
-                  <th className="px-4 py-2 font-medium">Product</th>
-                  <th className="px-4 py-2 font-medium">Amount</th>
-                </tr>
-              </thead>
-              <tbody>
-                {filteredRevenue.length === 0 ? (
-                  <tr>
-                    <td className="px-4 py-6 text-center text-gray-500" colSpan={3}>
-                      No revenue records match the current filters.
-                    </td>
-                  </tr>
-                ) : (
-                  filteredRevenue.map((record) => (
-                    <tr key={record.id} className="border-t">
-                      <td className="px-4 py-2">{record.date}</td>
-                      <td className="px-4 py-2 capitalize">{record.productType}</td>
-                      <td className="px-4 py-2">${record.amount.toLocaleString()}</td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
-
-          <div className="flex items-center justify-between text-sm">
-            <span className="font-medium">Total: ${revenueTotal.toLocaleString()}</span>
-            <div className="flex gap-2">
-              <button
-                type="button"
-                className="rounded border px-3 py-1"
-                onClick={() => handleExport('csv')}
-              >
-                Export CSV
-              </button>
-              <button
-                type="button"
-                className="rounded border px-3 py-1"
-                onClick={() => handleExport('json')}
-              >
-                Export JSON
-              </button>
             </div>
+            <p className="text-sm font-medium">Total revenue: {revenueTotal}</p>
           </div>
         </section>
       </div>

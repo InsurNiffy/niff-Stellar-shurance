@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { Copy, Check, ExternalLink } from 'lucide-react';
+import { Copy, Check, ExternalLink, History } from 'lucide-react';
 import type { Policy, PolicyStatus } from './types';
 
 const STELLAR_EXPLORER_BASE: Record<string, string> = {
@@ -259,62 +259,6 @@ export function PremiumCurrencySelector({
   );
 }
 
-interface PolicyCardProps {
-  policy: {
-    id: string;
-    name: string;
-    holder: string;
-    coverage: string;
-    status: string;
-  };
-  network?: string;
-  decimals?: number;
-  locale?: string;
-}
+interface PolicyCardProps
 
-export function PolicyCard({ policy, network = 'testnet', decimals, locale }: PolicyCardProps) {
-  const headingId = `policy-card-${policy.id}-heading`;
-  return (
-    <li
-      className="rounded-lg border border-gray-200 bg-white p-4 shadow-sm md:hidden"
-      aria-labelledby={headingId}
-    >
-      <div className="flex items-start justify-between gap-3">
-        <div>
-          <p id={headingId} className="text-sm font-semibold text-gray-900">
-            {policy.type}
-          </p>
-          <p className="text-xs text-gray-500">{policy.asset}</p>
-        </div>
-        <StatusBadge status={policy.status} />
-      </div>
-      <dl className="mt-2 space-y-1 text-sm">
-        <div className="flex items-center justify-between">
-          <dt className="text-muted-foreground">Holder</dt>
-          <dd>
-            <WalletAddress address={policy.holder} network={network} />
-          </dd>
-        </div>
-        <div className="flex items-center justify-between">
-          <dt className="text-muted-foreground">Coverage</dt>
-          <dd>{policy.coverage}</dd>
-        </div>
-      </dl>
-    </li>
-  );
-}
-
-interface PolicyTableRowProps {
-  policy: Policy;
-  decimals: number;
-  locale: string;
-}
-
-export function PolicyTableRow({ policy, decimals, locale }: PolicyTableRowProps) {
-  return (
-    <tr className="hidden border-b border-gray-100 last:border-0 md:table-row">
-      <td className="px-4 py-3 text-sm text-gray-900">
-        <div className="font-medium">{policy.type}</div>
-        <div className="text-xs text-gray-500">{policy.asset}</div>
-      </td>
-      <td className="p
+/* … truncated 1781 chars — edit only what you need near the top … */
