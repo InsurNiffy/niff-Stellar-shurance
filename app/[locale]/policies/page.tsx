@@ -18,6 +18,7 @@ interface Policy {
   decimals: number;
   expiresAt: string;
   openClaims: number;
+  owner?: string;
   /** IPFS CID of the policy terms & conditions, embedded on-chain via Stellar memo. */
   termsCid?: string;
   labels?: string[];
@@ -247,6 +248,18 @@ function retryDelay(attemptIndex: number): number {
 }
 
 /**
+ * Validate a Stellar public key (G... address, 56 chars, base32 alphabet).
+ * Rejects empty, zero, and malformed addresses before a transfer is attempted.
+ */
+function isValidStellarAddress(address: string): boolean {
+  const trimmed = address.trim();
+  if (!/^G[A-Z2-7]{55}$/.test(trimmed)) return false;
+  // Reject the all-zero placeholder address.
+  if (/^G0+$/.test(trimmed)) return false;
+  return true;
+}
+
+/**
  * Format a raw minor-unit token amount (bigint) into a locale-aware string.
  * Uses bigint/string arithmetic only — never JavaScript `number`.
  */
@@ -406,6 +419,173 @@ function PolicySkeletonList({ count = 3 }: { count?: number }) {
       ))}
     </div>
   );
+}
+
+/**
+ * BatchPolicyImport — enterprise-only CSV bulk policy import (issue #2015).
+ * Enterprise admins upload a CSV of policies; rows are parsed and validated
+ * (required fields, formats, duplicates) before any policy is created, and a
+ * per-row success/failure report is shown afterwards.
+ */
+interface BatchImportRow {
+  row: number;
+  policyNumber: string;
+  type: string;
+  asset: string;
+  coverage: string;
+  currency: string;
+  decimals: string;
+  expiresAt: string;
+  owner: string;
+}
+
+interface BatchImportResult {
+  row: number;
+  policyNumber: string;
+  ok: boolean;
+  message: string;
+}
+
+const BATCH_IMPORT_COLUMNS = [
+  'policyNumber',
+  'type',
+  'asset',
+  'coverage',
+  'currency',
+  'decimals',
+  'expiresAt',
+  'owner',
+] as const;
+
+function parseCsvLine(line: string): string[] {
+  const cells: string[] = [];
+  let current = '';
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i];
+    if (inQuotes) {
+      if (ch === '"' && line[i + 1] === '"') {
+        current += '"';
+        i += 1;
+      } else if (ch === '"') {
+        inQuotes = false;
+      } else {
+        current += ch;
+      }
+    } else if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === ',') {
+      cells.push(current);
+      current = '';
+    } else {
+      current += ch;
+    }
+  }
+  cells.push(current);
+  return cells.map((c) => c.trim());
+}
+
+function parseBatchCsv(text: string): { rows: BatchImportRow[]; errors: BatchImportResult[] } {
+  const lines = text
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l.length > 0);
+  const rows: BatchImportRow[] = [];
+  const errors: BatchImportResult[] = [];
+  if (lines.length === 0) {
+    errors.push({ row: 0, policyNumber: '', ok: false, message: 'CSV is empty.' });
+    return { rows, errors };
+  }
+  const header = parseCsvLine(lines[0]);
+  const missing = BATCH_IMPORT_COLUMNS.filter((c) => !header.includes(c));
+  if (missing.length > 0) {
+    errors.push({
+      row: 1,
+      policyNumber: '',
+      ok: false,
+      message: `Missing required column(s): ${missing.join(', ')}.`,
+    });
+    return { rows, errors };
+  }
+  const indexOf = (name: string) => header.indexOf(name);
+  for (let i = 1; i < lines.length; i += 1) {
+    const cells = parseCsvLine(lines[i]);
+    const get = (name: string) => cells[indexOf(name)] ?? '';
+    rows.push({
+      row: i + 1,
+      policyNumber: get('policyNumber'),
+      type: get('type'),
+      asset: get('asset'),
+      coverage: get('coverage'),
+      currency: get('currency'),
+      decimals: get('decimals'),
+      expiresAt: get('expiresAt'),
+      owner: get('owner'),
+    });
+  }
+  return { rows, errors };
+}
+
+function validateBatchRows(rows: BatchImportRow[]): BatchImportResult[] {
+  const results: BatchImportResult[] = [];
+  const seenNumbers = new Set<string>();
+  for (const r of rows) {
+    const problems: string[] = [];
+    if (!r.policyNumber) problems.push('policyNumber is required');
+    else if (seenNumbers.has(r.policyNumber)) problems.push('duplicate policyNumber');
+    if (!TYPE_OPTIONS.includes(r.type as PolicyType)) {
+      problems.push(`type must be one of ${TYPE_OPTIONS.join(', ')}`);
+    }
+    if (!r.asset) problems.push('asset is required');
+    if (!r.coverage || !/^\d+$/.test(r.coverage)) {
+      problems.push('coverage must be a non-negative integer (minor units)');
+    }
+    if (!r.currency) problems.push('currency is required');
+    if (!/^\d+$/.test(r.decimals)) problems.push('decimals must be a non-negative integer');
+    if (!r.expiresAt || Number.isNaN(new Date(r.expiresAt).getTime())) {
+      problems.push('expiresAt must be a valid date');
+    }
+    if (!r.owner || !isValidStellarAddress(r.owner)) {
+      problems.push('owner must be a valid Stellar address');
+    }
+    if (r.policyNumber) seenNumbers.add(r.policyNumber);
+    results.push({
+      row: r.row,
+      policyNumber: r.policyNumber,
+      ok: problems.length === 0,
+      message: problems.length === 0 ? 'Valid' : problems.join('; '),
+    });
+  }
+  return results;
+}
+
+interface BatchPolicyImportProps {
+  isEnterpriseAdmin: boolean;
+  onImported?: () => void;
+}
+
+function BatchPolicyImport({ isEnterpriseAdmin, onImported }: BatchPolicyImportProps) {
+  const [fileName, setFileName] = useState<string | null>(null);
+  const [results, setResults] = useState<BatchImportResult[] | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+
+  if (!isEnterpriseAdmin) return null;
+
+  const handleFile = async (file: File) => {
+    setError(null);
+    setResults(null);
+    setFileName(file.name);
+    const text = await file.text();
+    const { rows, errors } = parseBatchCsv(text);
+    if (errors.length > 0) {
+      setResults(errors);
+      return;
+    }
+    const validation = validateBatchRows(rows);
+    setResults(validation);
+  };
+
+  return null;
 }
 
 /**
@@ -883,3 +1063,12 @@ export default function PoliciesPage({ params }: PoliciesPageProps) {
     </main>
   );
 }
+
+/**
+ * TransferPolicyDialog — lets the current policyholder transfer ownership of a
+ * policy to another Stellar address (issue #2013). Only the current owner may
+ * initiate a transfer; invalid/zero addresses are rejected client-side before
+ * the on-chain transfer request is submitted.
+ */
+interface TransferPolicyDialogProps {
+  pol

@@ -48,6 +48,7 @@ interface PolicyFiltersProps {
   onLabelChange?: (label: string | null) => void;
   view?: PolicyView;
   onViewChange?: (view: PolicyView) => void;
+  onPageReset?: () => void;
 }
 
 export function PolicyFilters({
@@ -58,10 +59,18 @@ export function PolicyFilters({
   onLabelChange,
   view = 'list',
   onViewChange,
+  onPageReset,
 }: PolicyFiltersProps) {
   const t = useTranslations('policies');
 
   const options: Array<PolicyStatus | 'All'> = ['All', ...POLICY_STATUSES];
+
+  const handleSelect = (option: PolicyStatus | 'All') => {
+    if (option !== status) {
+      onPageReset?.();
+    }
+    onChange(option);
+  };
 
   const views: Array<{ value: PolicyView; label: string }> = [
     { value: 'list', label: t('views.list') },

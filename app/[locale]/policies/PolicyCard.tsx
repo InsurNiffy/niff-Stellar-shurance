@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { Copy, Check, ExternalLink, History, Tag, X, Plus } from 'lucide-react';
+import { Copy, Check, ExternalLink, ArrowRightLeft, History, Tag, X, Plus } from 'lucide-react';
 import type { Policy, PolicyStatus } from './types';
 
 const STELLAR_EXPLORER_BASE: Record<string, string> = {
@@ -557,6 +557,133 @@ export function PremiumCurrencySelector({
         </label>
       ))}
     </fieldset>
+  );
+}
+
+interface PolicyTransferProps {
+  policyId: string;
+  currentOwner: string;
+  connectedAddress?: string;
+  onTransfer?: (policyId: string, newOwner: string) => Promise<void> | void;
+}
+
+/**
+ * Transfer policy ownership to another Stellar address.
+ * Only the current policyholder may initiate a transfer.
+ */
+export function PolicyTransfer({
+  policyId,
+  currentOwner,
+  connectedAddress,
+  onTransfer,
+}: PolicyTransferProps) {
+  const [open, setOpen] = useState(false);
+  const [recipient, setRecipient] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [success, setSuccess] = useState(false);
+
+  const isOwner = !!connectedAddress && connectedAddress === currentOwner;
+
+  if (!isOwner) return null;
+
+  const trimmed = recipient.trim();
+  const isValidRecipient =
+    isValidStellarAddress(trimmed) && trimmed !== currentOwner;
+
+  const handleSubmit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setError(null);
+    if (!isValidStellarAddress(trimmed)) {
+      setError('Enter a valid Stellar address.');
+      return;
+    }
+    if (trimmed === currentOwner) {
+      setError('Recipient must differ from the current owner.');
+      return;
+    }
+    setSubmitting(true);
+    try {
+      await onTransfer?.(policyId, trimmed);
+      setSuccess(true);
+      setOpen(false);
+      setRecipient('');
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : 'Transfer failed. Please try again.',
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div className="mt-3 border-t border-gray-100 pt-3">
+      {success && (
+        <p className="mb-2 text-xs text-green-700" role="status">
+          Transfer submitted. Ownership will update once confirmed on-chain.
+        </p>
+      )}
+      {!open ? (
+        <button
+          type="button"
+          onClick={() => {
+            setOpen(true);
+            setSuccess(false);
+            setError(null);
+          }}
+          className="inline-flex items-center gap-1.5 rounded-md border border-gray-200 bg-white px-2.5 py-1 text-xs font-medium text-gray-700 hover:bg-gray-50"
+        >
+          <ArrowRightLeft className="h-3.5 w-3.5" />
+          Transfer policy
+        </button>
+      ) : (
+        <form onSubmit={handleSubmit} className="space-y-2">
+          <label
+            htmlFor={`transfer-recipient-${policyId}`}
+            className="block text-xs font-medium text-gray-700"
+          >
+            New owner Stellar address
+          </label>
+          <input
+            id={`transfer-recipient-${policyId}`}
+            type="text"
+            value={recipient}
+            onChange={(e) => setRecipient(e.target.value)}
+            placeholder="G..."
+            spellCheck={false}
+            autoComplete="off"
+            disabled={submitting}
+            className="w-full rounded-md border border-gray-300 px-2.5 py-1.5 font-mono text-xs text-gray-900 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+          />
+          {error && (
+            <p className="text-xs text-red-700" role="alert">
+              {error}
+            </p>
+          )}
+          <div className="flex items-center gap-2">
+            <button
+              type="submit"
+              disabled={submitting || !isValidRecipient}
+              className="inline-flex items-center gap-1.5 rounded-md bg-blue-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {submitting ? 'Transferring…' : 'Confirm transfer'}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setOpen(false);
+                setError(null);
+              }}
+              disabled={submitting}
+              className="rounded-md border border-gray-200 bg-white px-2.5 py-1 text-xs font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-60"
+            >
+              Cancel
+            </button>
+          </div>
+        </form>
+      )}
+    </div>
   );
 }
 
