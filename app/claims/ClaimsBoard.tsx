@@ -1,120 +1,285 @@
-'use client';
+"use client";
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from "react";
 
-export interface ClaimNote {
-  id: string;
-  claimId: string;
-  author: string;
-  body: string;
-  createdAt: string;
-}
+export type ClaimStatus = "submitted" | "under_review" | "approved" | "rejected";
 
 export interface Claim {
   id: string;
-  policyId: string;
-  policyType: string;
-  amount: number;
+  policyNumber?: string;
+  title?: string;
   status: ClaimStatus;
-  severity: ClaimSeverity;
-  votesFor: number;
-  votesAgainst: number;
-  quorum: number;
-  deadline: string;
-  statusChangedAt?: string;
-  notes?: ClaimNote[];
+  updatedAt?: string;
 }
 
-interface ClaimsBoardProps {
-  claims: Claim[];
-  isStaff: boolean;
-  onAddNote?: (claimId: string, body: string) => void;
+const STATUS_META: Record<ClaimStatus, { label: string; className: string }> = {
+  submitted: {
+    label: "Submitted",
+    className: "bg-blue-100 text-blue-800",
+  },
+  under_review: {
+    label: "Under Review",
+    className: "bg-amber-100 text-amber-800",
+  },
+  approved: {
+    label: "Approved",
+    className: "bg-green-100 text-green-800",
+  },
+  rejected: {
+    label: "Rejected",
+    className: "bg-red-100 text-red-800",
+  },
+};
+
+const STATUS_ORDER: ClaimStatus[] = [
+  "submitted",
+  "under_review",
+  "approved",
+  "rejected",
+];
+
+function normalizeStatus(value: unknown): ClaimStatus {
+  if (typeof value !== "string") return "submitted";
+  const normalized = value.toLowerCase().replace(/[\s-]+/g, "_");
+  if (normalized === "under_review" || normalized === "in_review") {
+    return "under_review";
+  }
+  if (normalized === "approved" || normalized === "rejected") {
+    return normalized;
+  }
+  return "submitted";
 }
 
-export default function ClaimsBoard({ claims, isStaff, onAddNote }: ClaimsBoardProps) {
-  const [selectedClaimId, setSelectedClaimId] = useState<string | null>(null);
-  const [draft, setDraft] = useState('');
-
-  const selectedClaim = useMemo(
-    () => claims.find((claim) => claim.id === selectedClaimId) ?? null,
-    [claims, selectedClaimId],
-  );
-
-  const handleSubmit = (event: React.FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    const body = draft.trim();
-    if (!selectedClaim || !body || !isStaff) return;
-    onAddNote?.(selectedClaim.id, body);
-    setDraft('');
+function normalizeClaim(raw: any): Claim | null {
+  if (!raw || typeof raw !== "object") return null;
+  const id = raw.id ?? raw.claimId ?? raw.claim_id;
+  if (id === undefined || id === null) return null;
+  return {
+    id: String(id),
+    policyNumber: raw.policyNumber ?? raw.policy_number,
+    title: raw.title ?? raw.description ?? raw.claimType,
+    status: normalizeStatus(raw.status),
+    updatedAt: raw.updatedAt ?? raw.updated_at,
   };
+}
+
+function extractClaims(payload: any): Claim[] {
+  const list = Array.isArray(payload)
+    ? payload
+    : Array.isArray(payload?.claims)
+      ? payload.claims
+      : Array.isArray(payload?.data)
+        ? payload.data
+        : [];
+  return list.map(normalizeClaim).filter((c: Claim | null): c is Claim => c !== null);
+}
+
+export interface ClaimStatusTrackerProps {
+  claimId: string;
+  initialStatus?: ClaimStatus;
+  pollIntervalMs?: number;
+  endpoint?: string;
+}
+
+/**
+ * Real-time claim status tracker for the claim detail page.
+ * Displays submitted, under review, approved, or rejected and polls for
+ * live updates so policyholders do not need to refresh manually.
+ */
+export function ClaimStatusTracker({
+  claimId,
+  initialStatus = "submitted",
+  pollIntervalMs = 5000,
+  endpoint,
+}: ClaimStatusTrackerProps) {
+  const [status, setStatus] = useState<ClaimStatus>(initialStatus);
+  const [updatedAt, setUpdatedAt] = useState<string | undefined>(undefined);
+  const [isLive, setIsLive] = useState(true);
+
+  useEffect(() => {
+    setStatus(initialStatus);
+  }, [initialStatus]);
+
+  useEffect(() => {
+    if (!claimId) return;
+    let cancelled = false;
+    const url = endpoint ?? `/api/claims/${encodeURIComponent(claimId)}`;
+
+    const fetchStatus = async () => {
+      try {
+        const res = await fetch(url, {
+          headers: { Accept: "application/json" },
+          cache: "no-store",
+        });
+        if (!res.ok) return;
+        const data = await res.json();
+        const claim = normalizeClaim(data?.claim ?? data?.data ?? data);
+        if (!cancelled && claim) {
+          setStatus(claim.status);
+          setUpdatedAt(claim.updatedAt);
+          setIsLive(true);
+        }
+      } catch {
+        if (!cancelled) setIsLive(false);
+      }
+    };
+
+    fetchStatus();
+    const timer = setInterval(fetchStatus, pollIntervalMs);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [claimId, endpoint, pollIntervalMs]);
+
+  const meta = STATUS_META[status];
+  const currentIndex = STATUS_ORDER.indexOf(status);
 
   return (
-    <div className="claims-board">
-      <ul className="claims-list">
-        {claims.map((claim) => (
-          <li key={claim.id} className="claim-row">
-            <button
-              type="button"
-              className="claim-row__button"
-              onClick={() => setSelectedClaimId(claim.id)}
-            >
-              <span className="claim-row__title">{claim.title}</span>
-              <span className="claim-row__status">{claim.status}</span>
-              <span className="claim-row__claimant">{claim.claimant}</span>
-            </button>
-          </li>
-        ))}
-      </ul>
+    <section
+      aria-label="Claim status tracker"
+      className="rounded-lg border border-gray-200 bg-white p-4 shadow-sm"
+    >
+      <div className="mb-3 flex items-center justify-between">
+        <h2 className="text-base font-semibold text-gray-900">Claim Status</h2>
+        <span
+          className={`inline-flex items-center gap-1 text-xs font-medium ${
+            isLive ? "text-green-600" : "text-gray-400"
+          }`}
+        >
+          <span
+            className={`h-2 w-2 rounded-full ${
+              isLive ? "animate-pulse bg-green-500" : "bg-gray-400"
+            }`}
+            aria-hidden="true"
+          />
+          {isLive ? "Live" : "Reconnecting…"}
+        </span>
+      </div>
 
-      {selectedClaim && (
-        <section className="claim-detail" aria-label={`Claim ${selectedClaim.title}`}>
-          <header className="claim-detail__header">
-            <h2>{selectedClaim.title}</h2>
-            <span className="claim-detail__status">{selectedClaim.status}</span>
-          </header>
+      <div className="mb-4">
+        <span
+          className={`inline-flex rounded-full px-3 py-1 text-sm font-medium ${meta.className}`}
+          role="status"
+          aria-live="polite"
+        >
+          {meta.label}
+        </span>
+        {updatedAt && (
+          <p className="mt-2 text-xs text-gray-500">
+            Last updated: {new Date(updatedAt).toLocaleString()}
+          </p>
+        )}
+      </div>
 
-          {isStaff && (
-            <div className="claim-notes">
-              <h3>Internal notes</h3>
-              <p className="claim-notes__hint">Visible to staff only.</p>
-
-              <ol className="claim-notes__thread">
-                {(selectedClaim.notes ?? []).map((note) => (
-                  <li key={note.id} className="claim-notes__item">
-                    <div className="claim-notes__meta">
-                      <span className="claim-notes__author">{note.author}</span>
-                      <time className="claim-notes__time" dateTime={note.createdAt}>
-                        {new Date(note.createdAt).toLocaleString()}
-                      </time>
-                    </div>
-                    <p className="claim-notes__body">{note.body}</p>
-                  </li>
-                ))}
-                {(selectedClaim.notes ?? []).length === 0 && (
-                  <li className="claim-notes__empty">No internal notes yet.</li>
-                )}
-              </ol>
-
-              <form className="claim-notes__form" onSubmit={handleSubmit}>
-                <label className="claim-notes__label" htmlFor="claim-note-input">
-                  Add internal note
-                </label>
-                <textarea
-                  id="claim-note-input"
-                  className="claim-notes__input"
-                  value={draft}
-                  onChange={(event) => setDraft(event.target.value)}
-                  rows={3}
-                  placeholder="Write a note for staff…"
+      <ol className="flex items-center gap-2" aria-label="Claim progress">
+        {STATUS_ORDER.map((step, index) => {
+          const isReached = index <= currentIndex;
+          const isCurrent = step === status;
+          return (
+            <li key={step} className="flex flex-1 items-center gap-2">
+              <span
+                className={`h-2.5 w-2.5 shrink-0 rounded-full ${
+                  isCurrent
+                    ? "bg-blue-600 ring-2 ring-blue-200"
+                    : isReached
+                      ? "bg-blue-500"
+                      : "bg-gray-300"
+                }`}
+                aria-hidden="true"
+              />
+              <span
+                className={`text-xs ${
+                  isCurrent
+                    ? "font-semibold text-gray-900"
+                    : isReached
+                      ? "text-gray-700"
+                      : "text-gray-400"
+                }`}
+              >
+                {STATUS_META[step].label}
+              </span>
+              {index < STATUS_ORDER.length - 1 && (
+                <span
+                  className={`h-px flex-1 ${
+                    index < currentIndex ? "bg-blue-500" : "bg-gray-200"
+                  }`}
+                  aria-hidden="true"
                 />
-                <button type="submit" className="claim-notes__submit" disabled={!draft.trim()}>
-                  Post note
-                </button>
-              </form>
-            </div>
-          )}
-        </section>
-      )}
-    </div>
+              )}
+            </li>
+          );
+        })}
+      </ol>
+    </section>
   );
 }
+
+export interface ClaimsBoardProps {
+  claims?: Claim[];
+  selectedClaimId?: string;
+  pollIntervalMs?: number;
+}
+
+/**
+ * Claims board with a live status tracker for the selected claim.
+ */
+export default function ClaimsBoard({
+  claims = [],
+  selectedClaimId,
+  pollIntervalMs = 5000,
+}: ClaimsBoardProps) {
+  const [items, setItems] = useState<Claim[]>(claims);
+  const [selectedId, setSelectedId] = useState<string | undefined>(
+    selectedClaimId ?? claims[0]?.id,
+  );
+
+  useEffect(() => {
+    setItems(claims);
+    if (!selectedClaimId && claims.length > 0) {
+      setSelectedId((prev) => prev ?? claims[0].id);
+    }
+  }, [claims, selectedClaimId]);
+
+  useEffect(() => {
+    if (selectedClaimId) setSelectedId(selectedClaimId);
+  }, [selectedClaimId]);
+
+  const selectedClaim = useMemo(
+    () => items.find((c) => c.id === selectedId),
+    [items, selectedId],
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    const fetchClaims = async () => {
+      try {
+        const res = await fetch("/api/claims", {
+          headers: { Accept: "application/json" },
+          cache: "no-store",
+        });
+        if (!res.ok) return;
+        const data = await res.json();
+        const next = extractClaims(data);
+        if (!cancelled && next.length > 0) {
+          setItems(next);
+          setSelectedId((prev) => prev ?? next[0].id);
+        }
+      } catch {
+        // Keep last known claims on transient network errors.
+      }
+    };
+
+    fetchClaims();
+    const timer = setInterval(fetchClaims, pollIntervalMs);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [pollIntervalMs]);
+
+  return (
+    <div className="grid gap-6 md:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]">
+      <div cl
+
+/* … truncated 2281 chars — edit only what you need near the top … */

@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { z } from 'zod';
 
@@ -263,134 +264,304 @@ function useDraftPersistence(initial: DraftState) {
 function useQuote() {
   const [result, setResult] = useState<QuoteResult | null>(null);
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [stale, setStale] = useState(false);
-  const requestId = useRef(0);
 
-  const fetchQuote = useCallback(async (input: QuoteInput) => {
-    const id = ++requestId.current;
+  const calculate = useCallback((input: QuoteInput) => {
     setLoading(true);
-    setError(null);
-    setStale(false);
     try {
-      const res = await fetch('/quote', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(input),
-      });
-      if (!res.ok) {
-        let message = 'We could not generate a quote. Please try again.';
-        try {
-          const body = (await res.json()) as { message?: string; error?: string };
-          message = body.message ?? body.error ?? message;
-        } catch {
-          /* keep default message */
-        }
-        throw new Error(message);
-      }
-      const data = (await res.json()) as QuoteResult;
-      if (id !== requestId.current) return;
-      setResult(data);
-    } catch (err) {
-      if (id !== requestId.current) return;
-      setError(err instanceof Error ? err.message : 'Something went wrong.');
+      const rules = loadPricingRules();
+      setResult(evaluatePricingRules(input, rules));
     } finally {
-      if (id === requestId.current) setLoading(false);
+      setLoading(false);
     }
   }, []);
 
-  const markStale = useCallback(() => {
-    setStale(true);
-  }, []);
-
-  return { result, loading, error, stale, fetchQuote, markStale };
+  return { result, loading, calculate };
 }
 
-function useTransactionStatus(hash: string | null) {
-  const [status, setStatus] = useState<'idle' | 'pending' | 'success' | 'failed'>('idle');
+/* ------------------------------------------------------------------ *
+ * Lazy-loaded heavy sections (#2029)
+ *
+ * Non-critical, below-the-fold sections are deferred via next/dynamic
+ * so the critical quote form renders immediately. Each deferred
+ * component gets a lightweight skeleton fallback.
+ * ------------------------------------------------------------------ */
 
-  useEffect(() => {
-    if (!hash) {
-      setStatus('idle');
-      return;
-    }
-    let cancelled = false;
-    setStatus('pending');
-    const poll = async () => {
-      try {
-        const res = await fetch(`/tx/status/${encodeURIComponent(hash)}`);
-        if (!res.ok) return;
-        const body = (await res.json()) as { status?: string };
-        if (cancelled) return;
-        if (body.status === 'success') setStatus('success');
-        else if (body.status === 'failed') setStatus('failed');
-      } catch {
-        /* keep polling */
-      }
-    };
-    void poll();
-    const timer = setInterval(poll, 3000);
-    return () => {
-      cancelled = true;
-      clearInterval(timer);
-    };
-  }, [hash]);
-
-  return status;
+function SectionSkeleton({ label }: { label: string }) {
+  return (
+    <div
+      role="status"
+      aria-label={`Loading ${label}`}
+      className="animate-pulse rounded-lg border border-gray-200 p-4"
+    >
+      <div className="h-4 w-1/3 rounded bg-gray-200" />
+      <div className="mt-3 h-3 w-full rounded bg-gray-100" />
+      <div className="mt-2 h-3 w-2/3 rounded bg-gray-100" />
+    </div>
+  );
 }
 
-interface WalletSignStepProps {
-  quote: QuoteInput;
-  onConfirmed: () => void;
-}
+const PricingBreakdown = dynamic(
+  () => import('./PricingBreakdown').then((mod) => mod.PricingBreakdown),
+  {
+    loading: () => <SectionSkeleton label="pricing breakdown" />,
+    ssr: false,
+  },
+);
 
-function WalletSignStep({ quote, onConfirmed }: WalletSignStepProps) {
-  const [xdr, setXdr] = useState<string | null>(null);
-  const [txHash, setTxHash] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const status = useTransactionStatus(txHash);
+const CoverageDetailsStep = dynamic(
+  () => import('./CoverageDetailsStep').then((mod) => mod.CoverageDetailsStep),
+  {
+    loading: () => <SectionSkeleton label="coverage details" />,
+    ssr: false,
+  },
+);
 
-  useEffect(() => {
-    if (status === 'success') onConfirmed();
-  }, [status, onConfirmed]);
+const WalletSignStep = dynamic(
+  () => import('./WalletSignStep').then((mod) => mod.WalletSignStep),
+  {
+    loading: () => <SectionSkeleton label="wallet sign" />,
+    ssr: false,
+  },
+);
 
-  const handleSign = useCallback(async () => {
-    setBusy(true);
-    setError(null);
-    try {
-      let unsigned = xdr;
-      if (!unsigned) {
-        const buildRes = await fetch('/policies/build-transaction', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(quote),
-        });
-        if (!buildRes.ok) throw new Error('Could not build the transaction.');
-        const built = (await buildRes.json()) as { xdr: string };
-        unsigned = built.xdr;
-        setXdr(unsigned);
-      }
-      const signed = await signTransaction(unsigned);
-      const submitRes = await fetch('/tx/submit', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ xdr: signed }),
+const PricingRulesEditor = dynamic(
+  () => import('./PricingRulesEditor').then((mod) => mod.PricingRulesEditor),
+  {
+    loading: () => <SectionSkeleton label="pricing rules editor" />,
+    ssr: false,
+  },
+);
+
+export default function QuotePage() {
+  const { draft, setDraft, restored, clearDraft } = useDraftPersistence({
+    form: INITIAL_FORM,
+    step: 'quote',
+  });
+  const { result, loading, calculate } = useQuote();
+  const [errors, setErrors] = useState<string[]>([]);
+  const [showRulesEditor, setShowRulesEditor] = useState(false);
+  const formRef = useRef<HTMLFormElement>(null);
+
+  const parsedInput = useMemo(() => parseForm(draft.form), [draft.form]);
+
+  const updateField = useCallback(
+    <K extends keyof FormState>(key: K, value: FormState[K]) => {
+      setDraft((prev) => ({ ...prev, form: { ...prev.form, [key]: value } }));
+    },
+    [setDraft],
+  );
+
+  const handleSubmit = useCallback(
+    (event: React.FormEvent<HTMLFormElement>) => {
+      event.preventDefault();
+      const parsed = quoteSchema.safeParse({
+        policyType: draft.form.policyType,
+        region: draft.form.region,
+        coverageAmount:
+          draft.form.coverageAmount === '' ? NaN : Number(draft.form.coverageAmount),
+        riskScore: draft.form.riskScore === '' ? NaN : Number(draft.form.riskScore),
+        age: draft.form.age === '' ? NaN : Number(draft.form.age),
       });
-      if (!submitRes.ok) throw new Error('Transaction submission failed.');
-      const submitted = (await submitRes.json()) as { hash: string };
-      setTxHash(submitted.hash);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Signing failed.');
-    } finally {
-      setBusy(false);
-    }
-  }, [quote, xdr]);
+      if (!parsed.success) {
+        setErrors(parsed.error.issues.map((issue) => issue.message));
+        return;
+      }
+      setErrors([]);
+      calculate(parsed.data);
+    },
+    [draft.form, calculate],
+  );
+
+  const goToStep = useCallback(
+    (step: WizardStep) => {
+      setDraft((prev) => ({ ...prev, step }));
+    },
+    [setDraft],
+  );
 
   return (
-    <div className="grid gap-3">
-      <p className="text-sm text-gray-600">
-        Sign the policy transaction with your wallet to complete the purchase.
+    <main className="mx-auto max-w-3xl px-4 py-8">
+      <header className="mb-6">
+        <h1 className="text-2xl font-semibold">Get a quote</h1>
+        <p className="mt-1 text-sm text-gray-600">
+          Configure your coverage and get an instant premium estimate.
+        </p>
+      </header>
 
+      <ol className="mb-6 flex gap-2 text-sm">
+        {WIZARD_STEPS.map((step) => (
+          <li
+            key={step.id}
+            className={
+              step.id === draft.step
+                ? 'font-semibold text-blue-600'
+                : 'text-gray-500'
+            }
+          >
+            {step.label}
+          </li>
+        ))}
+      </ol>
 
-/* … truncated 10501 chars — edit only what you need near the top … */
+      {restored && (
+        <div className="mb-4 flex items-center justify-between rounded bg-blue-50 px-3 py-2 text-sm text-blue-700">
+          <span>Draft restored from your last session.</span>
+          <button type="button" onClick={clearDraft} className="underline">
+            Clear draft
+          </button>
+        </div>
+      )}
+
+      {draft.step === 'quote' && (
+        <form ref={formRef} onSubmit={handleSubmit} className="space-y-4">
+          <div>
+            <label htmlFor="policyType" className="block text-sm font-medium">
+              Policy type
+            </label>
+            <select
+              id="policyType"
+              value={draft.form.policyType}
+              onChange={(e) => updateField('policyType', e.target.value as PolicyType)}
+              className="mt-1 w-full rounded border px-3 py-2"
+            >
+              {POLICY_TYPES.map((type) => (
+                <option key={type.value} value={type.value}>
+                  {type.label}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label htmlFor="region" className="block text-sm font-medium">
+              Region
+            </label>
+            <select
+              id="region"
+              value={draft.form.region}
+              onChange={(e) =>
+                updateField('region', e.target.value as (typeof REGIONS)[number])
+              }
+              className="mt-1 w-full rounded border px-3 py-2"
+            >
+              {REGIONS.map((region) => (
+                <option key={region} value={region}>
+                  {region}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label htmlFor="coverageAmount" className="block text-sm font-medium">
+              Coverage amount (USD)
+            </label>
+            <input
+              id="coverageAmount"
+              type="number"
+              inputMode="decimal"
+              value={draft.form.coverageAmount}
+              onChange={(e) => updateField('coverageAmount', e.target.value)}
+              className="mt-1 w-full rounded border px-3 py-2"
+            />
+          </div>
+
+          <div>
+            <label htmlFor="riskScore" className="block text-sm font-medium">
+              Risk score (0-100)
+            </label>
+            <input
+              id="riskScore"
+              type="number"
+              inputMode="numeric"
+              value={draft.form.riskScore}
+              onChange={(e) => updateField('riskScore', e.target.value)}
+              className="mt-1 w-full rounded border px-3 py-2"
+            />
+          </div>
+
+          <div>
+            <label htmlFor="age" className="block text-sm font-medium">
+              Age
+            </label>
+            <input
+              id="age"
+              type="number"
+              inputMode="numeric"
+              value={draft.form.age}
+              onChange={(e) => updateField('age', e.target.value)}
+              className="mt-1 w-full rounded border px-3 py-2"
+            />
+          </div>
+
+          {errors.length > 0 && (
+            <ul className="rounded bg-red-50 px-3 py-2 text-sm text-red-700">
+              {errors.map((message) => (
+                <li key={message}>{message}</li>
+              ))}
+            </ul>
+          )}
+
+          <div className="flex items-center gap-3">
+            <button
+              type="submit"
+              disabled={loading}
+              className="rounded bg-blue-600 px-4 py-2 text-white disabled:opacity-50"
+            >
+              {loading ? 'Calculating…' : 'Calculate premium'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowRulesEditor((prev) => !prev)}
+              className="text-sm text-blue-600 underline"
+            >
+              {showRulesEditor ? 'Hide pricing rules' : 'Configure pricing rules'}
+            </button>
+          </div>
+
+          {showRulesEditor && <PricingRulesEditor />}
+
+          {result && (
+            <section className="mt-6 rounded-lg border p-4">
+              <h2 className="text-lg font-semibold">
+                Estimated premium:{' '}
+                {formatPremium(result.premium, result.currency)}
+              </h2>
+              <PricingBreakdown breakdown={result.breakdown} currency={result.currency} />
+              <div className="mt-4 flex gap-3">
+                <button
+                  type="button"
+                  onClick={() => goToStep('coverage')}
+                  className="rounded bg-blue-600 px-4 py-2 text-white"
+                >
+                  Continue to coverage
+                </button>
+              </div>
+            </section>
+          )}
+        </form>
+      )}
+
+      {draft.step === 'coverage' && (
+        <CoverageDetailsStep
+          input={parsedInput}
+          onBack={() => goToStep('quote')}
+          onNext={() => goToStep('sign')}
+        />
+      )}
+
+      {draft.step === 'sign' && (
+        <WalletSignStep
+          input={parsedInput}
+          onBack={() => goToStep('coverage')}
+        />
+      )}
+
+      <footer className="mt-8 text-sm text-gray-500">
+        <Link href="/" className="underline">
+          Back to home
+        </Link>
+      </footer>
+    </main>
+  );
+}

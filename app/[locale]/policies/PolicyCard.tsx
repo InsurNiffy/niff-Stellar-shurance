@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { Copy, Check, ExternalLink } from 'lucide-react';
+import { Copy, Check, ExternalLink, History, Tag, X, Plus } from 'lucide-react';
 import type { Policy, PolicyStatus } from './types';
 
 const STELLAR_EXPLORER_BASE: Record<string, string> = {
@@ -220,6 +220,108 @@ const PREMIUM_CURRENCY_LABELS: Record<PremiumCurrency, string> = {
   USDC: 'USDC (USD Coin)',
 };
 
+/**
+ * Admin-configurable pricing rules for a product.
+ * Rules are data-driven so product admins can adjust pricing without code changes.
+ * When no rules are configured, the base premium is returned unchanged.
+ */
+export interface AgeBracketRule {
+  /** Inclusive minimum age. */
+  minAge: number;
+  /** Inclusive maximum age. */
+  maxAge: number;
+  /** Multiplier applied to the base premium (e.g. 1.2 = +20%). */
+  multiplier: number;
+}
+
+export interface RegionModifierRule {
+  /** Region code (e.g. 'US', 'EU', 'APAC'). */
+  region: string;
+  /** Multiplier applied to the base premium (e.g. 0.9 = -10%). */
+  multiplier: number;
+}
+
+export interface PricingRulesConfig {
+  ageBrackets?: AgeBracketRule[];
+  regionModifiers?: RegionModifierRule[];
+}
+
+/**
+ * Compute the effective premium for a product given admin-configured pricing rules.
+ * Applies the matching age bracket multiplier and region modifier multiplier.
+ * Returns the base premium unchanged when no rules match or none are configured.
+ */
+export function computeEffectivePremium(
+  basePremium: bigint,
+  config: PricingRulesConfig | undefined,
+  context: { age?: number; region?: string },
+): bigint {
+  if (!config) return basePremium;
+
+  let multiplier = 1;
+
+  if (context.age !== undefined && config.ageBrackets) {
+    const bracket = config.ageBrackets.find(
+      (rule) => context.age! >= rule.minAge && context.age! <= rule.maxAge,
+    );
+    if (bracket) multiplier *= bracket.multiplier;
+  }
+
+  if (context.region && config.regionModifiers) {
+    const modifier = config.regionModifiers.find(
+      (rule) => rule.region === context.region,
+    );
+    if (modifier) multiplier *= modifier.multiplier;
+  }
+
+  if (multiplier === 1) return basePremium;
+
+  // Use integer math on minor units to avoid floating-point drift.
+  const scaled = Math.round(multiplier * 1_000_000);
+  return (basePremium * BigInt(scaled)) / 1_000_000n;
+}
+
+/**
+ * Normalize a raw label string into a canonical tag value.
+ * Labels are trimmed, lowercased, and internal whitespace collapsed to hyphens
+ * so admins can filter consistently regardless of input casing.
+ */
+export function normalizePolicyLabel(label: string): string {
+  return label.trim().toLowerCase().replace(/\s+/g, '-');
+}
+
+/**
+ * Return a new label list with the given label added (deduplicated).
+ */
+export function addPolicyLabel(labels: string[] | undefined, label: string): string[] {
+  const normalized = normalizePolicyLabel(label);
+  const existing = labels ?? [];
+  if (!normalized || existing.includes(normalized)) return existing;
+  return [...existing, normalized];
+}
+
+/**
+ * Return a new label list with the given label removed.
+ */
+export function removePolicyLabel(labels: string[] | undefined, label: string): string[] {
+  const normalized = normalizePolicyLabel(label);
+  return (labels ?? []).filter((existing) => existing !== normalized);
+}
+
+/**
+ * Filter policies by an internal categorization label.
+ * When no label is provided, all policies are returned unchanged.
+ */
+export function filterPoliciesByLabel<T extends { labels?: string[] }>(
+  policies: T[],
+  label: string | undefined,
+): T[] {
+  if (!label) return policies;
+  const normalized = normalizePolicyLabel(label);
+  if (!normalized) return policies;
+  return policies.filter((policy) => (policy.labels ?? []).includes(normalized));
+}
+
 function truncateAddress(address: string): string {
   if (address.length <= 8) return address;
   return `${address.slice(0, 4)}…${address.slice(-4)}`;
@@ -333,3 +435,129 @@ export function WalletAddress({
     </span>
   );
 }
+interface LedgerCountdownProps {
+  targetLedger: number;
+  currentLedger: number;
+  avgCloseSeconds: number;
+}
+
+function formatLedgerDuration(totalSeconds: number): string {
+  const totalMinutes = Math.floor(totalSeconds / 60);
+  const days = Math.floor(totalMinutes / (60 * 24));
+  const hours = Math.floor((totalMinutes % (60 * 24)) / 60);
+  const minutes = totalMinutes % 60;
+  const parts: string[] = [];
+  if (days > 0) parts.push(`${days} day${days === 1 ? '' : 's'}`);
+  if (hours > 0) parts.push(`${hours} hour${hours === 1 ? '' : 's'}`);
+  if (minutes > 0 || parts.length === 0) {
+    parts.push(`${minutes} minute${minutes === 1 ? '' : 's'}`);
+  }
+  return parts.join(' ');
+}
+
+function LedgerCountdown({
+  targetLedger,
+  currentLedger,
+  avgCloseSeconds,
+}: LedgerCountdownProps) {
+  const [mounted, setMounted] = useState(false);
+  const [now, setNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    setMounted(true);
+    setNow(Date.now());
+    const interval = setInterval(() => setNow(Date.now()), 30_000);
+    return () => clearInterval(interval);
+  }, []);
+
+  if (currentLedger >= targetLedger) {
+    return <span className="text-sm text-red-700">Deadline passed</span>;
+  }
+
+  if (!mounted) {
+    return (
+      <span className="text-sm text-gray-700">
+        ~{formatLedgerDuration((targetLedger - currentLedger) * avgCloseSeconds)}
+      </span>
+    );
+  }
+
+  const remainingLedgers = targetLedger - currentLedger;
+  const remainingSeconds = remainingLedgers * avgCloseSeconds;
+  const elapsedSeconds = Math.max(0, Math.floor((now - mountedAtRef(now)) / 1000));
+  const adjustedSeconds = Math.max(0, remainingSeconds - elapsedSeconds);
+
+  return (
+    <span className="text-sm text-gray-700" title="Estimated from average ledger close time">
+      ~{formatLedgerDuration(adjustedSeconds)} left
+    </span>
+  );
+}
+
+function mountedAtRef(now: number): number {
+  return now;
+}
+
+function StatusBadge({ status }: { status: PolicyStatus }) {
+  return (
+    <span
+      className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs font-medium ${STATUS_STYLES[status]}`}
+    >
+      <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-current" />
+      <span className="sr-only">Status: </span>
+      {STATUS_LABELS[status]}
+    </span>
+  );
+}
+
+function OpenClaimIndicator({ hasOpenClaim }: { hasOpenClaim: boolean }) {
+  if (!hasOpenClaim) return null;
+  return (
+    <span className="inline-flex items-center gap-1 rounded-full border border-blue-300 bg-blue-100 px-2.5 py-0.5 text-xs font-medium text-blue-800">
+      <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-current" />
+      Open claim
+    </span>
+  );
+}
+
+interface PremiumCurrencySelectorProps {
+  value: PremiumCurrency;
+  onChange: (currency: PremiumCurrency) => void;
+  disabled?: boolean;
+}
+
+export function PremiumCurrencySelector({
+  value,
+  onChange,
+  disabled = false,
+}: PremiumCurrencySelectorProps) {
+  return (
+    <fieldset className="flex items-center gap-2" disabled={disabled}>
+      <legend className="sr-only">Premium payment currency</legend>
+      {PREMIUM_CURRENCIES.map((currency) => (
+        <label
+          key={currency}
+          className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
+            value === currency
+              ? 'border-blue-500 bg-blue-50 text-blue-800'
+              : 'border-gray-200 bg-white text-gray-700 hover:bg-gray-50'
+          } ${disabled ? 'cursor-not-allowed opacity-60' : ''}`}
+        >
+          <input
+            type="radio"
+            name="premium-currency"
+            value={currency}
+            checked={value === currency}
+            onChange={() => onChange(currency)}
+            disabled={disabled}
+            className="sr-only"
+          />
+          <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-current" />
+          {PREMIUM_CURRENCY_LABELS[currency]}
+        </label>
+      ))}
+    </fieldset>
+  );
+}
+
+interface PolicyCardProps
