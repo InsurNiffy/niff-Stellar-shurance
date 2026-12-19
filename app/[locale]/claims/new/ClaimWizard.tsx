@@ -8,6 +8,16 @@ const STEP_KEY = 'claim-wizard-step';
 const STEPS = ['Amount', 'Details', 'Evidence', 'Narrative', 'Review'] as const;
 type Step = (typeof STEPS)[number];
 
+const ACCEPTED_MIME_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'application/pdf'];
+const ACCEPTED_EXTENSIONS = ['.jpg', '.jpeg', '.png', '.webp', '.gif', '.pdf'];
+const MAX_FILE_SIZE = 10 * 1024 * 1024;
+
+function isAcceptedFile(file: File): boolean {
+  if (ACCEPTED_MIME_TYPES.includes(file.type)) return true;
+  const lower = file.name.toLowerCase();
+  return ACCEPTED_EXTENSIONS.some((ext) => lower.endsWith(ext));
+}
+
 interface DraftText {
   amount: string;
   policyId: string;
@@ -136,8 +146,25 @@ export default function ClaimWizard() {
     setUploading(true);
     setUploadError(null);
     try {
-      const uploaded: EvidenceItem[] = [];
+      const accepted: File[] = [];
+      const rejected: string[] = [];
       for (const file of Array.from(files)) {
+        if (!isAcceptedFile(file)) {
+          rejected.push(`${file.name} (unsupported type)`);
+          continue;
+        }
+        if (file.size > MAX_FILE_SIZE) {
+          rejected.push(`${file.name} (exceeds 10MB)`);
+          continue;
+        }
+        accepted.push(file);
+      }
+      if (rejected.length > 0) {
+        setUploadError(`Rejected: ${rejected.join(', ')}. Only photos (JPG, PNG, WEBP, GIF) and PDFs up to 10MB are allowed.`);
+      }
+      if (accepted.length === 0) return;
+      const uploaded: EvidenceItem[] = [];
+      for (const file of accepted) {
         const hash = await sha256Hex(file);
         const form = new FormData();
         form.append('file', file);
@@ -268,7 +295,7 @@ export default function ClaimWizard() {
               <textarea
                 value={draft.details}
                 onChange={(e) => update({ details: e.target.value })}
-                rows={4}
+                rows={3}
                 className="mt-1 w-full rounded border px-3 py-2"
               />
             </label>
@@ -277,30 +304,36 @@ export default function ClaimWizard() {
 
         {step === 'Evidence' && (
           <div className="space-y-3">
+            <p className="text-sm text-gray-600">
+              Upload supporting documents: photos (JPG, PNG, WEBP, GIF) or PDFs, up to 10MB each.
+            </p>
             <input
               ref={fileInputRef}
               type="file"
               multiple
+              accept="image/*,application/pdf"
               onChange={(e) => handleFiles(e.target.files)}
               disabled={uploading}
               className="block w-full text-sm"
             />
             {uploading && <p className="text-sm text-gray-500">Uploading…</p>}
-            {uploadError && <p className="text-sm text-red-600">{uploadError}</p>}
+            {uploadError && (
+              <p role="alert" className="text-sm text-red-600">
+                {uploadError}
+              </p>
+            )}
             {evidence.length > 0 && (
-              <ul className="space-y-2">
+              <ul className="space-y-1">
                 {evidence.map((item) => (
                   <li
                     key={item.cid || item.hash}
                     className="flex items-center justify-between rounded border px-3 py-2 text-sm"
                   >
-                    <span className="truncate">
-                      {item.name} ({Math.ceil(item.size / 1024)} KB)
-                    </span>
+                    <span className="truncate">{item.name}</span>
                     <button
                       type="button"
                       onClick={() => removeEvidence(item.cid)}
-                      className="ml-2 text-red-600"
+                      className="ml-2 text-xs text-red-600"
                     >
                       Remove
                     </button>
@@ -317,43 +350,40 @@ export default function ClaimWizard() {
             <textarea
               value={draft.narrative}
               onChange={(e) => update({ narrative: e.target.value })}
-              rows={6}
+              rows={5}
               className="mt-1 w-full rounded border px-3 py-2"
             />
           </label>
         )}
 
         {step === 'Review' && (
-          <dl className="space-y-2 text-sm">
-            <div>
-              <dt className="font-medium">Amount</dt>
-              <dd>{draft.amount}</dd>
-            </div>
-            <div>
-              <dt className="font-medium">Policy ID</dt>
-              <dd>{draft.policyId}</dd>
-            </div>
-            <div>
-              <dt className="font-medium">Incident date</dt>
-              <dd>{draft.incidentDate}</dd>
-            </div>
-            <div>
-              <dt className="font-medium">Details</dt>
-              <dd>{draft.details}</dd>
-            </div>
-            <div>
-              <dt className="font-medium">Narrative</dt>
-              <dd>{draft.narrative}</dd>
-            </div>
-            <div>
-              <dt className="font-medium">Evidence</dt>
-              <dd>{evidence.length} file(s)</dd>
-            </div>
-          </dl>
+          <div className="space-y-2 text-sm">
+            <p>
+              <span className="font-medium">Amount:</span> {draft.amount}
+            </p>
+            <p>
+              <span className="font-medium">Policy ID:</span> {draft.policyId}
+            </p>
+            <p>
+              <span className="font-medium">Incident date:</span> {draft.incidentDate}
+            </p>
+            <p>
+              <span className="font-medium">Details:</span> {draft.details}
+            </p>
+            <p>
+              <span className="font-medium">Narrative:</span> {draft.narrative}
+            </p>
+            <p>
+              <span className="font-medium">Evidence:</span> {evidence.length} file(s)
+            </p>
+            {submitError && (
+              <p role="alert" className="text-red-600">
+                {submitError}
+              </p>
+            )}
+          </div>
         )}
       </div>
-
-      {submitError && <p className="mt-4 text-sm text-red-600">{submitError}</p>}
 
       <div className="mt-6 flex justify-between">
         <button
@@ -368,7 +398,7 @@ export default function ClaimWizard() {
           <button
             type="button"
             onClick={() => setStepIndex((i) => Math.min(STEPS.length - 1, i + 1))}
-            disabled={!canAdvance}
+            disabled={!canAdvance || uploading}
             className="rounded bg-blue-600 px-4 py-2 text-sm text-white disabled:opacity-50"
           >
             Next
@@ -377,7 +407,7 @@ export default function ClaimWizard() {
           <button
             type="button"
             onClick={handleSubmit}
-            disabled={submitting}
+            disabled={submitting || uploading}
             className="rounded bg-blue-600 px-4 py-2 text-sm text-white disabled:opacity-50"
           >
             {submitting ? 'Submitting…' : 'Submit claim'}
@@ -387,4 +417,3 @@ export default function ClaimWizard() {
     </div>
   );
 }
-
