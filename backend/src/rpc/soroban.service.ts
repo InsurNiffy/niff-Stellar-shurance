@@ -644,6 +644,100 @@ export class SorobanService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
+   * Build unsigned `terminate_policy` transaction for a mid-term cancellation.
+   * Argument ordering matches `contracts/niffyinsure/src/lib.rs` terminate_policy:
+   * holder, policy_id, reason. The contract computes the pro-rata refund
+   * (`premium * remaining_ledgers / total_ledgers`) and transfers it from the
+   * treasury back to the policyholder's Stellar wallet.
+   */
+  async buildCancelPolicyTransaction(args: {
+    holder: string;
+    policyId: number;
+    reason?: string;
+  }): Promise<BuildTransactionResult> {
+    return this.trackRpc('build_cancel_policy', () =>
+      this._buildCancelPolicyTransaction(args),
+    );
+  }
+
+  private async _buildCancelPolicyTransaction(args: {
+    holder: string;
+    policyId: number;
+    reason?: string;
+  }): Promise<BuildTransactionResult> {
+    const server = this.makeServer();
+    const account = await this.loadAccount(server, args.holder);
+    const ledgerInfo = await server.getLatestLedger();
+
+    const scArgs = [
+      new Address(args.holder).toScVal(),
+      nativeToScVal(args.policyId, { type: 'u32' }),
+      SorobanService.enumVariantToScVal(
+        args.reason ?? 'VoluntaryCancellation',
+      ),
+    ];
+
+    const contract = new Contract(this.contractId);
+    const tx = new TransactionBuilder(account, {
+      fee: BASE_FEE,
+      networkPassphrase: this.networkPassphrase,
+    })
+      .addOperation(contract.call('terminate_policy', ...scArgs))
+      .setTimeout(30)
+      .build();
+
+    const simulation = await server.simulateTransaction(tx);
+
+    if (Api.isSimulationError(simulation)) {
+      const err = simulation as SorobanRpc.Api.SimulateTransactionErrorResponse;
+      this.mapSimulationError(err.error);
+    }
+
+    const successSim =
+      simulation as SorobanRpc.Api.SimulateTransactionSuccessResponse;
+    const assembled = assembleTransaction(tx, successSim);
+    const unsignedXdr = assembled.build().toEnvelope().toXDR('base64');
+
+    const baseFee = BigInt(BASE_FEE);
+    const resourceFee = BigInt(successSim.minResourceFee ?? '0');
+    const totalFee = baseFee + resourceFee;
+
+    const authRequirements: AuthRequirement[] = [];
+    for (const authEntry of successSim.result?.auth ?? []) {
+      const credentials = authEntry.credentials();
+      if (
+        credentials.switch().value ===
+        xdr.SorobanCredentialsType.sorobanCredentialsAddress().value
+      ) {
+        const addrObj = credentials.address().address();
+        const stellarAddr = Address.fromScAddress(addrObj);
+        const isContract =
+          addrObj.switch().value ===
+          xdr.ScAddressType.scAddressTypeContract().value;
+        authRequirements.push({ address: stellarAddr.toString(), isContract });
+      }
+    }
+
+    if (!authRequirements.some((r) => r.address === args.holder)) {
+      authRequirements.unshift({ address: args.holder, isContract: false });
+    }
+
+    return {
+      unsignedXdr,
+      minResourceFee: successSim.minResourceFee ?? '0',
+      baseFee: BASE_FEE.toString(),
+      totalEstimatedFee: totalFee.toString(),
+      totalEstimatedFeeXlm: SorobanService.stroopsToXlm(totalFee),
+      authRequirements,
+      memoConvention:
+        'NiffyInsure does not use memos for protocol correlation. ' +
+        'Cancellation is embedded in the contract call; the pro-rata refund ' +
+        'is transferred to the policyholder wallet by the contract.',
+      currentLedger: ledgerInfo.sequence,
+    };
+  }
+
+  /**
    * Submit a signed transaction to the Soroban RPC.
    * Expects base64-encoded XDR (envelope).
    * When circuit is open, queue the transaction for retry instead of failing immediately.
